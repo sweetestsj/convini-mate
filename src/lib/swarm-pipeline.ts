@@ -32,6 +32,9 @@ export function buildCanonicalEpisodes(limit = 60): CanonicalEpisode[] {
       briefing_date: b.briefing_date,
       lifecycle: {
         status: b.status,
+        delivered_at: b.delivered_at,
+        delivery_channel: b.delivery_channel,
+        delivery_status: b.delivery_status,
         first_opened_at: b.first_opened_at,
         last_opened_at: b.last_opened_at,
         open_count: b.open_count,

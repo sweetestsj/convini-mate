@@ -139,6 +139,20 @@ export interface StateEvent {
   created_at: string;
 }
 
+export type DeliveryChannel = "console_preview" | "webhook" | "kakao_alimtalk" | "sms";
+
+export type DeliveryStatus = "pending" | "sent" | "failed";
+
+export interface DeliveryReceipt {
+  status: DeliveryStatus;
+  provider: string;
+  channel: DeliveryChannel;
+  deliveredAt: string;
+  messagePreviewKo: string;
+  externalId: string | null;
+  error?: string;
+}
+
 export interface DailyBriefing {
   id: string;
   briefing_date: string;
@@ -157,6 +171,9 @@ export interface DailyBriefing {
   current_plan: OrderPlanItem[];
   final_plan: OrderPlanItem[] | null;
   plan_diff: PlanDiffSummary;
+  delivered_at: string | null;
+  delivery_channel: DeliveryChannel | null;
+  delivery_status: DeliveryStatus | null;
   first_opened_at: string | null;
   last_opened_at: string | null;
   open_count: number;
@@ -175,6 +192,9 @@ export interface CanonicalEpisode {
   briefing_date: string;
   lifecycle: {
     status: BriefingStatus;
+    delivered_at: string | null;
+    delivery_channel: DeliveryChannel | null;
+    delivery_status: DeliveryStatus | null;
     first_opened_at: string | null;
     last_opened_at: string | null;
     open_count: number;
