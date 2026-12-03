@@ -1,0 +1,919 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { getKstDateString, nowIso } from "./date";
+import { computePlanDiff } from "./plan-diff";
+import type {
+  BriefingStatus,
+  ContextMemory,
+  CopilotMessage,
+  DailyBriefing,
+  LocalNewsItem,
+  MemoryCategory,
+  MemorySourceType,
+  OrderPlanItem,
+  StateEvent,
+  StateEventType,
+  SwarmRunReport,
+  WeatherBundle,
+} from "./types";
+
+const DATA_DIR = path.join(process.cwd(), "data");
+const DB_PATH = path.join(DATA_DIR, "convini-mate.db");
+
+let dbInstance: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (dbInstance) return dbInstance;
+
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+
+  const db = new DatabaseSync(DB_PATH);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+
+  initSchema(db);
+  seedInitialDataIfEmpty(db);
+
+  dbInstance = db;
+  return db;
+}
+
+function initSchema(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS store_profile (
+      id TEXT PRIMARY KEY,
+      store_name_ko TEXT NOT NULL,
+      store_name_en TEXT NOT NULL,
+      address_ko TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lon REAL NOT NULL,
+      cutoff_time_ko TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_briefings (
+      id TEXT PRIMARY KEY,
+      briefing_date TEXT UNIQUE NOT NULL,
+      status TEXT NOT NULL,
+      weather_json TEXT NOT NULL,
+      news_json TEXT NOT NULL,
+      summary_ko TEXT NOT NULL,
+      context_snapshot_json TEXT NOT NULL,
+      draft_plan_json TEXT NOT NULL,
+      current_plan_json TEXT NOT NULL,
+      final_plan_json TEXT,
+      plan_diff_json TEXT NOT NULL,
+      first_opened_at TEXT,
+      last_opened_at TEXT,
+      open_count INTEGER NOT NULL DEFAULT 0,
+      finalized_at TEXT,
+      rating INTEGER,
+      evaluation_memo TEXT,
+      evaluated_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS copilot_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      briefing_date TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      input_mode TEXT NOT NULL DEFAULT 'text',
+      plan_mutations_json TEXT,
+      extracted_memories_json TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_copilot_date ON copilot_messages (briefing_date, id);
+
+    CREATE TABLE IF NOT EXISTS state_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      briefing_date TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_events_date ON state_events (briefing_date, id);
+
+    CREATE TABLE IF NOT EXISTS context_memories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL,
+      product_category TEXT,
+      rule_ko TEXT NOT NULL,
+      rule_en TEXT NOT NULL,
+      adjustment_hint TEXT,
+      source_type TEXT NOT NULL,
+      source_date TEXT,
+      confidence REAL NOT NULL DEFAULT 0.7,
+      evidence_count INTEGER NOT NULL DEFAULT 1,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS swarm_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      episode_count INTEGER NOT NULL,
+      avg_rating REAL,
+      override_rate REAL NOT NULL,
+      report_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
+
+function seedInitialDataIfEmpty(db: DatabaseSync) {
+  const countRow = db.prepare("SELECT COUNT(*) as cnt FROM store_profile").get() as { cnt: number };
+  if (countRow.cnt > 0) return;
+
+  const ts = nowIso();
+  db.prepare(
+    `INSERT INTO store_profile (id, store_name_ko, store_name_en, address_ko, lat, lon, cutoff_time_ko, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    "wirye-central-plaza",
+    "위례중앙광장 편의점",
+    "GS25 Wirye Central Plaza",
+    "경기도 성남시 수정구 위례광장동 위례중앙광장 일대",
+    37.4728,
+    127.1436,
+    "오전 10시",
+    ts
+  );
+
+  // Seed initial store memories in Context Database
+  const seedMemories: Array<{
+    category: MemoryCategory;
+    product_category: string | null;
+    rule_ko: string;
+    rule_en: string;
+    adjustment_hint: string | null;
+    source_type: MemorySourceType;
+    source_date: string | null;
+    confidence: number;
+    evidence_count: number;
+  }> = [
+    {
+      category: "store_fact",
+      product_category: "간식·과자",
+      rule_ko: "위례중앙광장 학원가 하교 시간(오후 3~6시)에 삼각김밥과 간식 수요가 크게 늘어납니다.",
+      rule_en: "After-school academy rush (3-6 PM) around Wirye Central Plaza drives strong demand for triangle kimbap and snacks.",
+      adjustment_hint: "+15%",
+      source_type: "seed",
+      source_date: getKstDateString(-14),
+      confidence: 0.9,
+      evidence_count: 5,
+    },
+    {
+      category: "weather_rule",
+      product_category: "우산·우비",
+      rule_ko: "비 예보가 50% 이상이면 우산과 따뜻한 음료 판매가 빠르게 올라갑니다.",
+      rule_en: "When precipitation probability exceeds 50%, umbrella and warm beverage sales spike.",
+      adjustment_hint: "boost_rain",
+      source_type: "seed",
+      source_date: getKstDateString(-10),
+      confidence: 0.85,
+      evidence_count: 4,
+    },
+    {
+      category: "waste_pattern",
+      product_category: "도시락·샌드위치",
+      rule_ko: "비가 오거나 기온이 뚝 떨어지는 날에는 도시락 폐기가 남기 쉬워 평소보다 조금 줄이는 편이 안전합니다.",
+      rule_en: "On rainy or sudden cold-snap days, bento/sandwich waste tends to rise; trimming slightly prevents spoilage.",
+      adjustment_hint: "-15%",
+      source_type: "evaluation",
+      source_date: getKstDateString(-3),
+      confidence: 0.82,
+      evidence_count: 2,
+    },
+    {
+      category: "local_event",
+      product_category: "시원한 음료·생수",
+      rule_ko: "위례중앙광장 주말 행사나 장터가 열리는 날에는 생수와 간편 음료가 빨리 소진됩니다.",
+      rule_en: "Weekend plaza markets or community events at Wirye Central Plaza rapidly deplete bottled water and RTD drinks.",
+      adjustment_hint: "+25%",
+      source_type: "seed",
+      source_date: getKstDateString(-7),
+      confidence: 0.88,
+      evidence_count: 3,
+    },
+    {
+      category: "owner_correction",
+      product_category: "김밥·삼각김밥",
+      rule_ko: "평일 아침 출근길 손님은 참치마요·전주비빔 삼각김밥을 가장 먼저 찾습니다.",
+      rule_en: "Weekday morning commuters prioritize tuna-mayo and Jeonju bibim triangle kimbap first.",
+      adjustment_hint: "+10%",
+      source_type: "chat_correction",
+      source_date: getKstDateString(-2),
+      confidence: 0.78,
+      evidence_count: 2,
+    },
+  ];
+
+  const insertMem = db.prepare(
+    `INSERT INTO context_memories
+      (category, product_category, rule_ko, rule_en, adjustment_hint, source_type, source_date, confidence, evidence_count, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+  );
+
+  for (const m of seedMemories) {
+    insertMem.run(
+      m.category,
+      m.product_category,
+      m.rule_ko,
+      m.rule_en,
+      m.adjustment_hint,
+      m.source_type,
+      m.source_date,
+      m.confidence,
+      m.evidence_count,
+      ts,
+      ts
+    );
+  }
+
+  // Seed 3 historical days so both Owner History and Admin Audit Console are rich on first load
+  seedHistoricalDay(db, -3, {
+    status: "evaluated",
+    tempMin: -2,
+    tempMax: 4,
+    precipProb: 70,
+    conditionKo: "비",
+    conditionEn: "Rain",
+    pm10: 28,
+    pm25: 14,
+    gradeKo: "좋음",
+    gradeEn: "Good",
+    summaryKo:
+      "오늘은 비 소식이 있고 낮에도 쌀쌀합니다. 우산과 따뜻한 음료를 넉넉히 준비하시고, 비 오는 날 남기 쉬운 도시락은 평소보다 조금 줄여 보시는 것을 권해 드립니다.",
+    rating: 4,
+    memo: "우산이랑 따뜻한 캔커피가 잘 나갔어. 도시락은 추천대로 줄였더니 폐기가 하나도 안 남아서 좋았네.",
+    chatOwner: "어제 우산이 아직 창고에 5개 남아 있어서 우산은 3개만 더 넣을게.",
+    chatAssistant:
+      "네, 창고 재고 반영해서 우산·우비 발주 수량을 8개에서 3개로 줄여 드렸습니다. 따뜻한 음료는 그대로 넉넉히 유지했습니다.",
+    overrideCategoryId: "umbrella",
+    overrideQty: 3,
+  });
+
+  seedHistoricalDay(db, -2, {
+    status: "evaluated",
+    tempMin: -4,
+    tempMax: 5,
+    precipProb: 10,
+    conditionKo: "맑음",
+    conditionEn: "Clear sky",
+    pm10: 88,
+    pm25: 42,
+    gradeKo: "나쁨",
+    gradeEn: "Poor",
+    summaryKo:
+      "오늘은 맑지만 미세먼지가 나쁨 수준입니다. 마스크와 생수를 평소보다 넉넉히 챙기시고, 학원가 하교 시간대에 맞춰 삼각김밥과 간식을 충분히 준비해 주세요.",
+    rating: 3,
+    memo: "삼각김밥은 딱 맞았는데 호빵이 생각보다 빨리 다 팔려서 오후에 조금 아쉬웠어.",
+    chatOwner: "미세먼지 나쁘면 생수랑 마스크 조금 더 늘려줘.",
+    chatAssistant:
+      "알겠습니다. 미세먼지 나쁨에 맞춰 마스크·휴지를 10개, 시원한 음료·생수를 28개로 늘려 반영했습니다.",
+    overrideCategoryId: "mask",
+    overrideQty: 10,
+  });
+
+  seedHistoricalDay(db, -1, {
+    status: "finalized",
+    tempMin: -3,
+    tempMax: 6,
+    precipProb: 20,
+    conditionKo: "구름 조금",
+    conditionEn: "Partly cloudy",
+    pm10: 45,
+    pm25: 23,
+    gradeKo: "보통",
+    gradeEn: "Moderate",
+    summaryKo:
+      "어제 호빵이 빨리 팔렸던 기록을 반영해 오늘은 따뜻한 간식을 평소보다 넉넉히 잡았습니다. 날씨는 큰 무리 없이 선선한 편이라 출근길 삼각김밥과 하교 간식 위주로 준비하시면 좋겠습니다.",
+    rating: null,
+    memo: null,
+    chatOwner: "내일 위례초 쪽에 작은 행사가 있어서 간식이 좀 더 나갈 것 같아.",
+    chatAssistant:
+      "위례초 인근 행사 소식 반영했습니다. 간식·과자 수량을 24개에서 30개로 늘리고, 매장 기억에도 남겨 두었습니다.",
+    overrideCategoryId: "snacks",
+    overrideQty: 30,
+  });
+}
+
+function seedHistoricalDay(
+  db: DatabaseSync,
+  offsetDays: number,
+  cfg: {
+    status: BriefingStatus;
+    tempMin: number;
+    tempMax: number;
+    precipProb: number;
+    conditionKo: string;
+    conditionEn: string;
+    pm10: number;
+    pm25: number;
+    gradeKo: "좋음" | "보통" | "나쁨" | "매우 나쁨";
+    gradeEn: "Good" | "Moderate" | "Poor" | "Very Poor";
+    summaryKo: string;
+    rating: number | null;
+    memo: string | null;
+    chatOwner: string;
+    chatAssistant: string;
+    overrideCategoryId: string;
+    overrideQty: number;
+  }
+) {
+  const dateStr = getKstDateString(offsetDays);
+  const nextDateStr = getKstDateString(offsetDays + 1);
+  const next2DateStr = getKstDateString(offsetDays + 2);
+  const baseTime = new Date(Date.now() + offsetDays * 86400 * 1000);
+  const createdAt = new Date(baseTime.getTime() - 4 * 3600 * 1000).toISOString();
+  const openedAt = new Date(baseTime.getTime() - 3 * 3600 * 1000).toISOString();
+  const finalizedAt = new Date(baseTime.getTime() - 2 * 3600 * 1000).toISOString();
+  const evaluatedAt = cfg.rating ? new Date(baseTime.getTime() + 6 * 3600 * 1000).toISOString() : null;
+
+  const weather: WeatherBundle = {
+    locationKo: "위례중앙광장 일대",
+    locationEn: "Wirye Central Plaza, Sujeong-gu, Seongnam",
+    fetchedAt: createdAt,
+    source: "open-meteo",
+    days: [
+      {
+        date: dateStr,
+        labelKo: "오늘",
+        tempMin: cfg.tempMin,
+        tempMax: cfg.tempMax,
+        precipProb: cfg.precipProb,
+        precipMm: cfg.precipProb >= 50 ? 6.2 : 0,
+        weatherCode: cfg.precipProb >= 50 ? 61 : 2,
+        conditionKo: cfg.conditionKo,
+        conditionEn: cfg.conditionEn,
+      },
+      {
+        date: nextDateStr,
+        labelKo: "내일",
+        tempMin: cfg.tempMin - 1,
+        tempMax: cfg.tempMax + 1,
+        precipProb: 20,
+        precipMm: 0,
+        weatherCode: 2,
+        conditionKo: "구름 조금",
+        conditionEn: "Partly cloudy",
+      },
+      {
+        date: next2DateStr,
+        labelKo: "모레",
+        tempMin: cfg.tempMin,
+        tempMax: cfg.tempMax + 2,
+        precipProb: 10,
+        precipMm: 0,
+        weatherCode: 0,
+        conditionKo: "맑음",
+        conditionEn: "Clear sky",
+      },
+    ],
+    airQuality: {
+      pm10: cfg.pm10,
+      pm25: cfg.pm25,
+      gradeKo: cfg.gradeKo,
+      gradeEn: cfg.gradeEn,
+      source: "open-meteo-air",
+    },
+  };
+
+  const news: LocalNewsItem[] = [
+    {
+      title: "위례중앙광장 주변 상권 평일 오후 유동인구 증가",
+      link: "https://news.google.com/search?q=%EC%9C%84%EB%A1%80%EC%A4%91%EC%95%99%EA%B4%91%EC%9E%A5&hl=ko&gl=KR",
+      publishedAt: createdAt,
+      sourceName: "성남 지역소식",
+      impactTagKo: "동네소식",
+      impactTagEn: "local",
+    },
+  ];
+
+  const draftPlan: OrderPlanItem[] = [
+    {
+      id: "kimbap",
+      categoryKo: "김밥·삼각김밥",
+      categoryEn: "Kimbap & Triangle Kimbap",
+      baseQty: 24,
+      suggestedQty: 26,
+      unitKo: "개",
+      deltaPercent: 8,
+      directionKo: "늘리기",
+      reasonKo: "출근길과 학원가 하교 수요를 반영했습니다.",
+      appliedMemoryIds: [1, 5],
+    },
+    {
+      id: "bento",
+      categoryKo: "도시락·샌드위치",
+      categoryEn: "Bento & Sandwiches",
+      baseQty: 14,
+      suggestedQty: cfg.precipProb >= 50 ? 12 : 14,
+      unitKo: "개",
+      deltaPercent: cfg.precipProb >= 50 ? -14 : 0,
+      directionKo: cfg.precipProb >= 50 ? "줄이기" : "평소대로",
+      reasonKo:
+        cfg.precipProb >= 50
+          ? "비 오는 날 폐기 예방 기록을 반영해 조금 줄였습니다."
+          : "평소 판매량에 맞춰 유지했습니다.",
+      appliedMemoryIds: cfg.precipProb >= 50 ? [3] : [],
+    },
+    {
+      id: "warm_snack",
+      categoryKo: "따뜻한 음료·호빵",
+      categoryEn: "Warm Drinks & Steamed Buns",
+      baseQty: 16,
+      suggestedQty: cfg.tempMax <= 6 ? 20 : 16,
+      unitKo: "개",
+      deltaPercent: cfg.tempMax <= 6 ? 25 : 0,
+      directionKo: cfg.tempMax <= 6 ? "늘리기" : "평소대로",
+      reasonKo: "낮 기온이 쌀쌀해 따뜻한 상품 수요가 높습니다.",
+      appliedMemoryIds: [2],
+    },
+    {
+      id: "cold_drink",
+      categoryKo: "시원한 음료·생수",
+      categoryEn: "Cold Drinks & Water",
+      baseQty: 24,
+      suggestedQty: 24,
+      unitKo: "개",
+      deltaPercent: 0,
+      directionKo: "평소대로",
+      reasonKo: "기본 수요를 유지합니다.",
+      appliedMemoryIds: [],
+    },
+    {
+      id: "umbrella",
+      categoryKo: "우산·우비",
+      categoryEn: "Umbrellas & Raincoats",
+      baseQty: 2,
+      suggestedQty: cfg.precipProb >= 50 ? 8 : 2,
+      unitKo: "개",
+      deltaPercent: cfg.precipProb >= 50 ? 300 : 0,
+      directionKo: cfg.precipProb >= 50 ? "늘리기" : "평소대로",
+      reasonKo: cfg.precipProb >= 50 ? "비 예보에 맞춰 넉넉히 잡았습니다." : "비 소식이 적어 최소 수량만 유지합니다.",
+      appliedMemoryIds: cfg.precipProb >= 50 ? [2] : [],
+    },
+    {
+      id: "mask",
+      categoryKo: "마스크·휴지",
+      categoryEn: "Masks & Tissues",
+      baseQty: 6,
+      suggestedQty: cfg.gradeKo === "나쁨" ? 8 : 6,
+      unitKo: "개",
+      deltaPercent: cfg.gradeKo === "나쁨" ? 33 : 0,
+      directionKo: cfg.gradeKo === "나쁨" ? "늘리기" : "평소대로",
+      reasonKo: cfg.gradeKo === "나쁨" ? "미세먼지 나쁨 예보를 반영했습니다." : "평소 수준 유지입니다.",
+      appliedMemoryIds: [],
+    },
+    {
+      id: "snacks",
+      categoryKo: "간식·과자",
+      categoryEn: "Snacks & Confectionery",
+      baseQty: 22,
+      suggestedQty: 24,
+      unitKo: "개",
+      deltaPercent: 9,
+      directionKo: "늘리기",
+      reasonKo: "위례중앙광장 학원가 오후 수요를 반영했습니다.",
+      appliedMemoryIds: [1],
+    },
+  ];
+
+  const finalPlan: OrderPlanItem[] = draftPlan.map((item) => {
+    if (item.id !== cfg.overrideCategoryId) return item;
+    return {
+      ...item,
+      suggestedQty: cfg.overrideQty,
+      deltaPercent: Math.round(((cfg.overrideQty - item.baseQty) / Math.max(item.baseQty, 1)) * 100),
+      directionKo:
+        cfg.overrideQty > item.baseQty
+          ? "늘리기"
+          : cfg.overrideQty < item.baseQty
+          ? "줄이기"
+          : "평소대로",
+      ownerAdjusted: true,
+    };
+  });
+
+  const planDiff = computePlanDiff(draftPlan, finalPlan);
+
+  const contextSnapshot = [
+    {
+      id: 1,
+      category: "store_fact",
+      rule_ko: "위례중앙광장 학원가 하교 시간(오후 3~6시)에 삼각김밥과 간식 수요가 크게 늘어납니다.",
+      rule_en: "After-school academy rush (3-6 PM) around Wirye Central Plaza drives strong demand for triangle kimbap and snacks.",
+      confidence: 0.9,
+    },
+    {
+      id: 2,
+      category: "weather_rule",
+      rule_ko: "비 예보가 50% 이상이면 우산과 따뜻한 음료 판매가 빠르게 올라갑니다.",
+      rule_en: "When precipitation probability exceeds 50%, umbrella and warm beverage sales spike.",
+      confidence: 0.85,
+    },
+  ];
+
+  db.prepare(
+    `INSERT INTO daily_briefings (
+      id, briefing_date, status, weather_json, news_json, summary_ko, context_snapshot_json,
+      draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
+      first_opened_at, last_opened_at, open_count, finalized_at, rating, evaluation_memo, evaluated_at,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    dateStr,
+    dateStr,
+    cfg.status,
+    JSON.stringify(weather),
+    JSON.stringify(news),
+    cfg.summaryKo,
+    JSON.stringify(contextSnapshot),
+    JSON.stringify(draftPlan),
+    JSON.stringify(finalPlan),
+    JSON.stringify(finalPlan),
+    JSON.stringify(planDiff),
+    openedAt,
+    finalizedAt,
+    2,
+    finalizedAt,
+    cfg.rating,
+    cfg.memo,
+    evaluatedAt,
+    createdAt,
+    evaluatedAt ?? finalizedAt
+  );
+
+  // Seed chat messages
+  const insertMsg = db.prepare(
+    `INSERT INTO copilot_messages (briefing_date, role, content, input_mode, plan_mutations_json, extracted_memories_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  insertMsg.run(dateStr, "owner", cfg.chatOwner, "text", null, null, openedAt);
+  insertMsg.run(
+    dateStr,
+    "assistant",
+    cfg.chatAssistant,
+    "text",
+    JSON.stringify(planDiff.entries),
+    null,
+    finalizedAt
+  );
+
+  // Seed append-only state events
+  const insertEvt = db.prepare(
+    `INSERT INTO state_events (briefing_date, event_type, actor, payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  insertEvt.run(dateStr, "generated", "system", JSON.stringify({ source: "seed" }), createdAt);
+  insertEvt.run(dateStr, "delivered", "system", JSON.stringify({ channel: "morning_briefing" }), createdAt);
+  insertEvt.run(dateStr, "opened", "owner", JSON.stringify({ openCount: 1 }), openedAt);
+  insertEvt.run(dateStr, "copilot_turn", "owner", JSON.stringify({ message: cfg.chatOwner }), openedAt);
+  insertEvt.run(dateStr, "finalized", "owner", JSON.stringify({ changedCount: planDiff.changedCount }), finalizedAt);
+  if (cfg.rating && evaluatedAt) {
+    insertEvt.run(
+      dateStr,
+      "evaluated",
+      "owner",
+      JSON.stringify({ rating: cfg.rating, memo: cfg.memo }),
+      evaluatedAt
+    );
+  }
+}
+
+// ---------- Row Mappers ----------
+
+interface BriefingRow {
+  id: string;
+  briefing_date: string;
+  status: BriefingStatus;
+  weather_json: string;
+  news_json: string;
+  summary_ko: string;
+  context_snapshot_json: string;
+  draft_plan_json: string;
+  current_plan_json: string;
+  final_plan_json: string | null;
+  plan_diff_json: string;
+  first_opened_at: string | null;
+  last_opened_at: string | null;
+  open_count: number;
+  finalized_at: string | null;
+  rating: number | null;
+  evaluation_memo: string | null;
+  evaluated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function mapBriefingRow(row: BriefingRow): DailyBriefing {
+  return {
+    id: row.id,
+    briefing_date: row.briefing_date,
+    status: row.status,
+    weather: JSON.parse(row.weather_json),
+    news: JSON.parse(row.news_json),
+    summary_ko: row.summary_ko,
+    context_snapshot: JSON.parse(row.context_snapshot_json),
+    draft_plan: JSON.parse(row.draft_plan_json),
+    current_plan: JSON.parse(row.current_plan_json),
+    final_plan: row.final_plan_json ? JSON.parse(row.final_plan_json) : null,
+    plan_diff: JSON.parse(row.plan_diff_json),
+    first_opened_at: row.first_opened_at,
+    last_opened_at: row.last_opened_at,
+    open_count: row.open_count,
+    finalized_at: row.finalized_at,
+    rating: row.rating,
+    evaluation_memo: row.evaluation_memo,
+    evaluated_at: row.evaluated_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+// ---------- Query Helpers ----------
+
+export function getBriefingByDate(dateStr: string): DailyBriefing | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM daily_briefings WHERE briefing_date = ?")
+    .get(dateStr) as BriefingRow | undefined;
+  return row ? mapBriefingRow(row) : null;
+}
+
+export function listBriefings(limit = 30): DailyBriefing[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT * FROM daily_briefings ORDER BY briefing_date DESC LIMIT ?")
+    .all(limit) as unknown as BriefingRow[];
+  return rows.map(mapBriefingRow);
+}
+
+export function appendStateEvent(
+  briefingDate: string,
+  eventType: StateEventType,
+  actor: StateEvent["actor"],
+  payload: Record<string, unknown>
+): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO state_events (briefing_date, event_type, actor, payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(briefingDate, eventType, actor, JSON.stringify(payload), nowIso());
+}
+
+export function listStateEvents(briefingDate: string): StateEvent[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT * FROM state_events WHERE briefing_date = ? ORDER BY id ASC")
+    .all(briefingDate) as unknown as Array<{
+    id: number;
+    briefing_date: string;
+    event_type: StateEventType;
+    actor: StateEvent["actor"];
+    payload_json: string;
+    created_at: string;
+  }>;
+  return rows.map((r) => ({
+    id: r.id,
+    briefing_date: r.briefing_date,
+    event_type: r.event_type,
+    actor: r.actor,
+    payload: JSON.parse(r.payload_json),
+    created_at: r.created_at,
+  }));
+}
+
+export function listCopilotMessages(briefingDate: string): CopilotMessage[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT * FROM copilot_messages WHERE briefing_date = ? ORDER BY id ASC")
+    .all(briefingDate) as unknown as Array<{
+    id: number;
+    briefing_date: string;
+    role: "owner" | "assistant";
+    content: string;
+    input_mode: "text" | "voice";
+    plan_mutations_json: string | null;
+    extracted_memories_json: string | null;
+    created_at: string;
+  }>;
+  return rows.map((r) => ({
+    id: r.id,
+    briefing_date: r.briefing_date,
+    role: r.role,
+    content: r.content,
+    input_mode: r.input_mode,
+    plan_mutations: r.plan_mutations_json ? JSON.parse(r.plan_mutations_json) : null,
+    extracted_memories: r.extracted_memories_json ? JSON.parse(r.extracted_memories_json) : null,
+    created_at: r.created_at,
+  }));
+}
+
+export function insertCopilotMessage(params: {
+  briefingDate: string;
+  role: "owner" | "assistant";
+  content: string;
+  inputMode?: "text" | "voice";
+  planMutations?: unknown[] | null;
+  extractedMemories?: Array<{ id: number; rule_ko: string; rule_en: string }> | null;
+}): CopilotMessage {
+  const db = getDb();
+  const ts = nowIso();
+  const res = db
+    .prepare(
+      `INSERT INTO copilot_messages (briefing_date, role, content, input_mode, plan_mutations_json, extracted_memories_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      params.briefingDate,
+      params.role,
+      params.content,
+      params.inputMode ?? "text",
+      params.planMutations ? JSON.stringify(params.planMutations) : null,
+      params.extractedMemories ? JSON.stringify(params.extractedMemories) : null,
+      ts
+    );
+
+  return {
+    id: Number(res.lastInsertRowid),
+    briefing_date: params.briefingDate,
+    role: params.role,
+    content: params.content,
+    input_mode: params.inputMode ?? "text",
+    plan_mutations: (params.planMutations as CopilotMessage["plan_mutations"]) ?? null,
+    extracted_memories: params.extractedMemories ?? null,
+    created_at: ts,
+  };
+}
+
+export function listContextMemories(onlyActive = false): ContextMemory[] {
+  const db = getDb();
+  const sql = onlyActive
+    ? "SELECT * FROM context_memories WHERE active = 1 ORDER BY confidence DESC, evidence_count DESC, id DESC"
+    : "SELECT * FROM context_memories ORDER BY active DESC, updated_at DESC, id DESC";
+  return db.prepare(sql).all() as unknown as ContextMemory[];
+}
+
+export function upsertContextMemory(input: {
+  category: MemoryCategory;
+  product_category: string | null;
+  rule_ko: string;
+  rule_en: string;
+  adjustment_hint?: string | null;
+  source_type: MemorySourceType;
+  source_date?: string | null;
+  confidence?: number;
+}): ContextMemory {
+  const db = getDb();
+  const ts = nowIso();
+
+  // Check for existing active memory with same rule_ko or same category+product_category+adjustment_hint
+  const existing = db
+    .prepare(
+      `SELECT * FROM context_memories
+       WHERE active = 1 AND (rule_ko = ? OR (category = ? AND COALESCE(product_category, '') = COALESCE(?, '') AND COALESCE(adjustment_hint, '') = COALESCE(?, '')))
+       LIMIT 1`
+    )
+    .get(
+      input.rule_ko,
+      input.category,
+      input.product_category ?? null,
+      input.adjustment_hint ?? null
+    ) as ContextMemory | undefined;
+
+  if (existing) {
+    const newCount = existing.evidence_count + 1;
+    const newConf = Number(Math.min(0.98, existing.confidence + 0.05).toFixed(2));
+    db.prepare(
+      `UPDATE context_memories
+       SET evidence_count = ?, confidence = ?, source_date = COALESCE(?, source_date), updated_at = ?
+       WHERE id = ?`
+    ).run(newCount, newConf, input.source_date ?? null, ts, existing.id);
+
+    return {
+      ...existing,
+      evidence_count: newCount,
+      confidence: newConf,
+      source_date: input.source_date ?? existing.source_date,
+      updated_at: ts,
+    };
+  }
+
+  const conf = input.confidence ?? 0.72;
+  const res = db
+    .prepare(
+      `INSERT INTO context_memories
+        (category, product_category, rule_ko, rule_en, adjustment_hint, source_type, source_date, confidence, evidence_count, active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)`
+    )
+    .run(
+      input.category,
+      input.product_category ?? null,
+      input.rule_ko,
+      input.rule_en,
+      input.adjustment_hint ?? null,
+      input.source_type,
+      input.source_date ?? getKstDateString(0),
+      conf,
+      ts,
+      ts
+    );
+
+  return db
+    .prepare("SELECT * FROM context_memories WHERE id = ?")
+    .get(Number(res.lastInsertRowid)) as unknown as ContextMemory;
+}
+
+export function updateContextMemory(
+  id: number,
+  patch: Partial<Pick<ContextMemory, "rule_ko" | "rule_en" | "active" | "confidence" | "adjustment_hint" | "product_category">>
+): ContextMemory | null {
+  const db = getDb();
+  const existing = db
+    .prepare("SELECT * FROM context_memories WHERE id = ?")
+    .get(id) as ContextMemory | undefined;
+  if (!existing) return null;
+
+  const ts = nowIso();
+  db.prepare(
+    `UPDATE context_memories
+     SET rule_ko = ?, rule_en = ?, active = ?, confidence = ?, adjustment_hint = ?, product_category = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    patch.rule_ko ?? existing.rule_ko,
+    patch.rule_en ?? existing.rule_en,
+    patch.active !== undefined ? patch.active : existing.active,
+    patch.confidence !== undefined ? patch.confidence : existing.confidence,
+    patch.adjustment_hint !== undefined ? patch.adjustment_hint : existing.adjustment_hint,
+    patch.product_category !== undefined ? patch.product_category : existing.product_category,
+    ts,
+    id
+  );
+
+  return db.prepare("SELECT * FROM context_memories WHERE id = ?").get(id) as unknown as ContextMemory;
+}
+
+export function deleteContextMemory(id: number): boolean {
+  const db = getDb();
+  const res = db.prepare("DELETE FROM context_memories WHERE id = ?").run(id);
+  return Number(res.changes) > 0;
+}
+
+export function listSwarmRuns(limit = 10): SwarmRunReport[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT * FROM swarm_runs ORDER BY id DESC LIMIT ?")
+    .all(limit) as unknown as Array<{
+    id: number;
+    episode_count: number;
+    avg_rating: number | null;
+    override_rate: number;
+    report_json: string;
+    created_at: string;
+  }>;
+
+  return rows.map((r) => {
+    const parsed = JSON.parse(r.report_json) as Omit<SwarmRunReport, "id" | "created_at">;
+    return {
+      ...parsed,
+      id: r.id,
+      episode_count: r.episode_count,
+      avg_rating: r.avg_rating,
+      override_rate: r.override_rate,
+      created_at: r.created_at,
+    };
+  });
+}
+
+export function saveSwarmRun(report: Omit<SwarmRunReport, "id" | "created_at">): SwarmRunReport {
+  const db = getDb();
+  const ts = nowIso();
+  const res = db
+    .prepare(
+      `INSERT INTO swarm_runs (episode_count, avg_rating, override_rate, report_json, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(
+      report.episode_count,
+      report.avg_rating,
+      report.override_rate,
+      JSON.stringify(report),
+      ts
+    );
+
+  return {
+    ...report,
+    id: Number(res.lastInsertRowid),
+    created_at: ts,
+  };
+}

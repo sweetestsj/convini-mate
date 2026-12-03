@@ -1,0 +1,470 @@
+import { getKstDateString, nowIso } from "./date";
+import {
+  appendStateEvent,
+  getBriefingByDate,
+  getDb,
+  listContextMemories,
+} from "./db";
+import { ingestEvaluationFeedback, ingestPlanOverrideFeedback } from "./memory-ingestor";
+import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
+import { fetchWiryeLocalNews } from "./providers/news";
+import { fetchWiryeWeather } from "./providers/weather";
+import type {
+  ContextMemory,
+  DailyBriefing,
+  LocalNewsItem,
+  OrderPlanItem,
+  WeatherBundle,
+} from "./types";
+
+interface BaseCatalogItem {
+  id: string;
+  categoryKo: string;
+  categoryEn: string;
+  baseQty: number;
+  unitKo: string;
+}
+
+const BASE_CATALOG: BaseCatalogItem[] = [
+  { id: "kimbap", categoryKo: "김밥·삼각김밥", categoryEn: "Kimbap & Triangle Kimbap", baseQty: 24, unitKo: "개" },
+  { id: "bento", categoryKo: "도시락·샌드위치", categoryEn: "Bento & Sandwiches", baseQty: 14, unitKo: "개" },
+  { id: "warm_snack", categoryKo: "따뜻한 음료·호빵", categoryEn: "Warm Drinks & Steamed Buns", baseQty: 16, unitKo: "개" },
+  { id: "cold_drink", categoryKo: "시원한 음료·생수", categoryEn: "Cold Drinks & Water", baseQty: 24, unitKo: "개" },
+  { id: "umbrella", categoryKo: "우산·우비", categoryEn: "Umbrellas & Raincoats", baseQty: 2, unitKo: "개" },
+  { id: "mask", categoryKo: "마스크·휴지", categoryEn: "Masks & Tissues", baseQty: 6, unitKo: "개" },
+  { id: "snacks", categoryKo: "간식·과자", categoryEn: "Snacks & Confectionery", baseQty: 22, unitKo: "개" },
+];
+
+function buildDraftPlan(
+  weather: WeatherBundle,
+  news: LocalNewsItem[],
+  memories: ContextMemory[]
+): OrderPlanItem[] {
+  const today = weather.days[0];
+  const tomorrow = weather.days[1];
+  const air = weather.airQuality;
+
+  const isRainSoon = (today?.precipProb ?? 0) >= 50 || (tomorrow?.precipProb ?? 0) >= 60;
+  const isCold = (today?.tempMax ?? 10) <= 7 || (today?.tempMin ?? 2) <= 0;
+  const isWarm = (today?.tempMax ?? 10) >= 22;
+  const isPoorAir = air.gradeKo === "나쁨" || air.gradeKo === "매우 나쁨";
+  const hasEventNews = news.some((n) => n.impactTagKo === "행사" || n.impactTagKo === "학교");
+
+  return BASE_CATALOG.map((cat) => {
+    let multiplier = 1.0;
+    const reasons: string[] = [];
+    const appliedMemoryIds: number[] = [];
+
+    // Weather-driven adjustments
+    if (cat.id === "umbrella") {
+      if (isRainSoon) {
+        multiplier += 2.5;
+        reasons.push("오늘이나 내일 비 소식이 있어 넉넉히 준비합니다");
+      } else {
+        reasons.push("비 소식이 적어 기본 재고만 유지합니다");
+      }
+    }
+
+    if (cat.id === "warm_snack") {
+      if (isCold) {
+        multiplier += 0.25;
+        reasons.push(`아침·낮 기온이 쌀쌀해(${today?.tempMin ?? 0}°~${today?.tempMax ?? 6}°) 따뜻한 상품 수요가 높습니다`);
+      } else if (isWarm) {
+        multiplier -= 0.25;
+        reasons.push("포근한 날씨라 따뜻한 간식은 줄입니다");
+      }
+    }
+
+    if (cat.id === "cold_drink") {
+      if (isWarm) {
+        multiplier += 0.3;
+        reasons.push("기온이 올라 시원한 음료와 생수 수요가 늘어납니다");
+      } else if (isPoorAir) {
+        multiplier += 0.15;
+        reasons.push("미세먼지가 나빠 생수 찾는 손님이 늘어납니다");
+      }
+    }
+
+    if (cat.id === "mask" && isPoorAir) {
+      multiplier += 0.5;
+      reasons.push(`미세먼지(${air.gradeKo})로 마스크와 휴지 수요가 올라갑니다`);
+    }
+
+    if ((cat.id === "snacks" || cat.id === "kimbap") && hasEventNews) {
+      multiplier += 0.1;
+      reasons.push("위례 광장·인근 학교 소식으로 오후 손님이 늘 수 있습니다");
+    }
+
+    // Closed-loop Context Database memory injection
+    const matchingMemories = memories.filter(
+      (m) => m.active === 1 && m.product_category === cat.categoryKo
+    );
+
+    for (const mem of matchingMemories.slice(0, 2)) {
+      appliedMemoryIds.push(mem.id);
+      if (mem.adjustment_hint === "+25%" || mem.adjustment_hint === "+20%") {
+        multiplier += 0.18;
+      } else if (mem.adjustment_hint === "+15%" || mem.adjustment_hint === "+10%") {
+        multiplier += 0.1;
+      } else if (mem.adjustment_hint === "-15%" || mem.adjustment_hint === "-10%") {
+        multiplier -= 0.12;
+      } else if (mem.adjustment_hint === "boost_rain" && isRainSoon) {
+        multiplier += 0.2;
+      }
+
+      if (mem.source_type === "evaluation" || mem.source_type === "chat_correction") {
+        reasons.push("지난 매장 기록을 반영했습니다");
+      }
+    }
+
+    // Rainy day bento waste protection from memory
+    if (cat.id === "bento" && isRainSoon) {
+      const wasteMem = memories.find(
+        (m) => m.active === 1 && m.category === "waste_pattern" && m.product_category === "도시락·샌드위치"
+      );
+      if (wasteMem && !appliedMemoryIds.includes(wasteMem.id)) {
+        appliedMemoryIds.push(wasteMem.id);
+        multiplier -= 0.15;
+        reasons.push("비 오는 날 도시락 폐기 예방 기록을 반영했습니다");
+      }
+    }
+
+    const clampedMult = Math.max(0.4, Math.min(4.0, multiplier));
+    const suggestedQty = Math.max(1, Math.round(cat.baseQty * clampedMult));
+    const deltaPercent = computeDeltaPercent(cat.baseQty, suggestedQty);
+    const directionKo = computeDirectionKo(cat.baseQty, suggestedQty);
+
+    const uniqueReasons = Array.from(new Set(reasons));
+    const reasonKo =
+      uniqueReasons.length > 0
+        ? `${uniqueReasons.slice(0, 2).join(". ")}.`
+        : "최근 판매 흐름에 맞춰 평소 수량을 유지합니다.";
+
+    return {
+      id: cat.id,
+      categoryKo: cat.categoryKo,
+      categoryEn: cat.categoryEn,
+      baseQty: cat.baseQty,
+      suggestedQty,
+      unitKo: cat.unitKo,
+      deltaPercent,
+      directionKo,
+      reasonKo,
+      appliedMemoryIds,
+    };
+  });
+}
+
+function buildKoreanSummary(
+  weather: WeatherBundle,
+  news: LocalNewsItem[],
+  plan: OrderPlanItem[],
+  memories: ContextMemory[]
+): string {
+  const today = weather.days[0];
+  const tomorrow = weather.days[1];
+  const air = weather.airQuality;
+
+  const increaseItems = plan
+    .filter((p) => p.directionKo === "늘리기")
+    .map((p) => p.categoryKo)
+    .slice(0, 3);
+  const decreaseItems = plan
+    .filter((p) => p.directionKo === "줄이기")
+    .map((p) => p.categoryKo)
+    .slice(0, 2);
+
+  const parts: string[] = [];
+
+  if (today) {
+    parts.push(
+      `오늘 위례중앙광장 날씨는 ${today.conditionKo}이며 기온은 최저 ${today.tempMin}도, 최고 ${today.tempMax}도입니다.`
+    );
+  }
+
+  if (tomorrow && tomorrow.precipProb >= 50) {
+    parts.push(
+      `내일 ${tomorrow.conditionKo} 소식(강수 확률 ${tomorrow.precipProb}%)이 있어 미리 대비하시면 좋습니다.`
+    );
+  }
+
+  if (air.gradeKo === "나쁨" || air.gradeKo === "매우 나쁨") {
+    parts.push(`미세먼지가 '${air.gradeKo}' 수준이라 마스크와 생수 준비를 권해 드립니다.`);
+  } else {
+    parts.push(`미세먼지는 '${air.gradeKo}' 수준으로 무난합니다.`);
+  }
+
+  if (increaseItems.length > 0) {
+    parts.push(`오늘은 ${increaseItems.join(", ")} 위주로 넉넉히 챙기시는 편이 좋겠습니다.`);
+  }
+
+  if (decreaseItems.length > 0) {
+    parts.push(`${decreaseItems.join(", ")} 품목은 폐기를 줄이기 위해 평소보다 조금 가볍게 잡았습니다.`);
+  }
+
+  const learnedCount = memories.filter(
+    (m) => m.active === 1 && (m.source_type === "evaluation" || m.source_type === "chat_correction" || m.source_type === "plan_override")
+  ).length;
+  if (learnedCount > 0) {
+    parts.push(`사장님께서 남겨 주신 지난 매장 기록 ${learnedCount}건을 오늘 추천에 함께 반영했습니다.`);
+  }
+
+  if (news.length > 0 && news[0].impactTagKo === "행사") {
+    parts.push(`주변 행사 소식("${news[0].title.slice(0, 28)}")도 참고해 오후 간식 수량을 살폈습니다.`);
+  }
+
+  return parts.join(" ");
+}
+
+/**
+ * Ensure today's (or a requested date's) briefing exists in SQLite.
+ * If forceRegenerate is true, refreshes live weather/news and rebuilds draft from current Context DB.
+ */
+export async function ensureDailyBriefing(
+  dateStr = getKstDateString(0),
+  forceRegenerate = false
+): Promise<DailyBriefing> {
+  const existing = getBriefingByDate(dateStr);
+  if (existing && !forceRegenerate) {
+    return existing;
+  }
+
+  const [weather, news] = await Promise.all([fetchWiryeWeather(), fetchWiryeLocalNews()]);
+  const activeMemories = listContextMemories(true);
+  const draftPlan = buildDraftPlan(weather, news, activeMemories);
+  const summaryKo = buildKoreanSummary(weather, news, draftPlan, activeMemories);
+  const planDiff = computePlanDiff(draftPlan, draftPlan);
+  const contextSnapshot = activeMemories.slice(0, 12).map((m) => ({
+    id: m.id,
+    category: m.category,
+    rule_ko: m.rule_ko,
+    rule_en: m.rule_en,
+    confidence: m.confidence,
+  }));
+
+  const db = getDb();
+  const ts = nowIso();
+
+  if (existing && forceRegenerate) {
+    db.prepare(
+      `UPDATE daily_briefings
+       SET status = 'delivered', weather_json = ?, news_json = ?, summary_ko = ?,
+           context_snapshot_json = ?, draft_plan_json = ?, current_plan_json = ?,
+           final_plan_json = NULL, plan_diff_json = ?, finalized_at = NULL, updated_at = ?
+       WHERE briefing_date = ?`
+    ).run(
+      JSON.stringify(weather),
+      JSON.stringify(news),
+      summaryKo,
+      JSON.stringify(contextSnapshot),
+      JSON.stringify(draftPlan),
+      JSON.stringify(draftPlan),
+      JSON.stringify(planDiff),
+      ts,
+      dateStr
+    );
+    appendStateEvent(dateStr, "generated", "admin", {
+      regenerated: true,
+      memoriesInjected: contextSnapshot.length,
+    });
+    appendStateEvent(dateStr, "delivered", "system", { channel: "morning_briefing" });
+  } else {
+    db.prepare(
+      `INSERT INTO daily_briefings (
+        id, briefing_date, status, weather_json, news_json, summary_ko, context_snapshot_json,
+        draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
+        first_opened_at, last_opened_at, open_count, finalized_at, rating, evaluation_memo, evaluated_at,
+        created_at, updated_at
+      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
+    ).run(
+      dateStr,
+      dateStr,
+      JSON.stringify(weather),
+      JSON.stringify(news),
+      summaryKo,
+      JSON.stringify(contextSnapshot),
+      JSON.stringify(draftPlan),
+      JSON.stringify(draftPlan),
+      JSON.stringify(planDiff),
+      ts,
+      ts
+    );
+
+    appendStateEvent(dateStr, "generated", "system", {
+      weatherSource: weather.source,
+      newsCount: news.length,
+      memoriesInjected: contextSnapshot.length,
+    });
+    appendStateEvent(dateStr, "delivered", "system", {
+      channel: "morning_briefing",
+      cutoffKo: "오전 10시",
+    });
+  }
+
+  return getBriefingByDate(dateStr)!;
+}
+
+export function markBriefingOpened(dateStr: string): DailyBriefing | null {
+  const existing = getBriefingByDate(dateStr);
+  if (!existing) return null;
+
+  const db = getDb();
+  const ts = nowIso();
+  const nextStatus =
+    existing.status === "generated" || existing.status === "delivered"
+      ? "opened"
+      : existing.status;
+
+  db.prepare(
+    `UPDATE daily_briefings
+     SET status = ?, first_opened_at = COALESCE(first_opened_at, ?), last_opened_at = ?,
+         open_count = open_count + 1, updated_at = ?
+     WHERE briefing_date = ?`
+  ).run(nextStatus, ts, ts, ts, dateStr);
+
+  appendStateEvent(dateStr, "opened", "owner", {
+    openCount: existing.open_count + 1,
+    previousStatus: existing.status,
+  });
+
+  return getBriefingByDate(dateStr);
+}
+
+export function updateBriefingPlanItem(params: {
+  briefingDate: string;
+  itemId: string;
+  newQty: number;
+  reasonKo?: string;
+}): DailyBriefing | null {
+  const existing = getBriefingByDate(params.briefingDate);
+  if (!existing) return null;
+
+  const safeQty = Math.max(0, Math.min(200, Math.round(params.newQty)));
+  let oldQty = safeQty;
+  let itemNameKo = params.itemId;
+
+  const updatedPlan: OrderPlanItem[] = existing.current_plan.map((item) => {
+    if (item.id !== params.itemId) return item;
+    oldQty = item.suggestedQty;
+    itemNameKo = item.categoryKo;
+    return {
+      ...item,
+      suggestedQty: safeQty,
+      deltaPercent: computeDeltaPercent(item.baseQty, safeQty),
+      directionKo: computeDirectionKo(item.baseQty, safeQty),
+      reasonKo: params.reasonKo ?? item.reasonKo,
+      ownerAdjusted: true,
+    };
+  });
+
+  const planDiff = computePlanDiff(existing.draft_plan, updatedPlan);
+  const nextStatus =
+    existing.status === "finalized" || existing.status === "evaluated"
+      ? existing.status
+      : "in_progress";
+
+  const db = getDb();
+  const ts = nowIso();
+  db.prepare(
+    `UPDATE daily_briefings
+     SET status = ?, current_plan_json = ?, plan_diff_json = ?, updated_at = ?
+     WHERE briefing_date = ?`
+  ).run(nextStatus, JSON.stringify(updatedPlan), JSON.stringify(planDiff), ts, params.briefingDate);
+
+  appendStateEvent(params.briefingDate, "plan_override", "owner", {
+    itemId: params.itemId,
+    categoryKo: itemNameKo,
+    oldQty,
+    newQty: safeQty,
+  });
+
+  return getBriefingByDate(params.briefingDate);
+}
+
+export function finalizeBriefing(dateStr: string): {
+  briefing: DailyBriefing;
+  ingestedMemories: ContextMemory[];
+} | null {
+  const existing = getBriefingByDate(dateStr);
+  if (!existing) return null;
+
+  const planDiff = computePlanDiff(existing.draft_plan, existing.current_plan);
+  const db = getDb();
+  const ts = nowIso();
+  const nextStatus = existing.status === "evaluated" ? "evaluated" : "finalized";
+
+  db.prepare(
+    `UPDATE daily_briefings
+     SET status = ?, final_plan_json = ?, plan_diff_json = ?, finalized_at = ?, updated_at = ?
+     WHERE briefing_date = ?`
+  ).run(
+    nextStatus,
+    JSON.stringify(existing.current_plan),
+    JSON.stringify(planDiff),
+    ts,
+    ts,
+    dateStr
+  );
+
+  appendStateEvent(dateStr, "finalized", "owner", {
+    changedCount: planDiff.changedCount,
+    overrideRate: planDiff.overrideRate,
+  });
+
+  // Closed-loop ingestion of significant Draft-vs-Final overrides
+  const ingestedMemories = ingestPlanOverrideFeedback({
+    briefingDate: dateStr,
+    diffs: planDiff.entries,
+  });
+
+  return {
+    briefing: getBriefingByDate(dateStr)!,
+    ingestedMemories,
+  };
+}
+
+export function evaluateBriefing(params: {
+  briefingDate: string;
+  rating: number;
+  memo: string;
+}): {
+  briefing: DailyBriefing;
+  ingestedMemories: ContextMemory[];
+} | null {
+  const existing = getBriefingByDate(params.briefingDate);
+  if (!existing) return null;
+
+  const safeRating = Math.max(1, Math.min(5, Math.round(params.rating)));
+  const cleanMemo = params.memo.trim();
+  const db = getDb();
+  const ts = nowIso();
+
+  // If owner evaluates before pressing finalize, lock current_plan as final_plan too
+  const finalPlanJson = existing.final_plan
+    ? JSON.stringify(existing.final_plan)
+    : JSON.stringify(existing.current_plan);
+
+  db.prepare(
+    `UPDATE daily_briefings
+     SET status = 'evaluated', final_plan_json = ?, finalized_at = COALESCE(finalized_at, ?),
+         rating = ?, evaluation_memo = ?, evaluated_at = ?, updated_at = ?
+     WHERE briefing_date = ?`
+  ).run(finalPlanJson, ts, safeRating, cleanMemo, ts, ts, params.briefingDate);
+
+  appendStateEvent(params.briefingDate, "evaluated", "owner", {
+    rating: safeRating,
+    memo: cleanMemo,
+  });
+
+  // Closed-loop ingestion into Context Database
+  const ingestedMemories = ingestEvaluationFeedback({
+    briefingDate: params.briefingDate,
+    rating: safeRating,
+    memo: cleanMemo,
+  });
+
+  return {
+    briefing: getBriefingByDate(params.briefingDate)!,
+    ingestedMemories,
+  };
+}
