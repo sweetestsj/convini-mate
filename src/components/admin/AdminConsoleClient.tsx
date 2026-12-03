@@ -84,6 +84,10 @@ export function AdminConsoleClient() {
   const [runningSwarm, setRunningSwarm] = useState(false);
   const [autoApplySwarm, setAutoApplySwarm] = useState(true);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<{
+    llm: { configured: boolean; provider: string; model: string | null };
+    delivery: { provider: string; channel: string };
+  } | null>(null);
 
   // Add Memory form state
   const [newCategory, setNewCategory] = useState<MemoryCategory>("store_fact");
@@ -95,11 +99,12 @@ export function AdminConsoleClient() {
 
   async function refreshAll() {
     try {
-      const [bRes, mRes, sRes, jRes] = await Promise.all([
+      const [bRes, mRes, sRes, jRes, stRes] = await Promise.all([
         fetch("/api/briefings", { cache: "no-store" }),
         fetch("/api/admin/memories", { cache: "no-store" }),
         fetch("/api/admin/swarm-run", { cache: "no-store" }),
         fetch("/api/admin/export-jsonl?preview=1", { cache: "no-store" }),
+        fetch("/api/admin/status", { cache: "no-store" }),
       ]);
 
       if (bRes.ok) {
@@ -118,6 +123,9 @@ export function AdminConsoleClient() {
         const jData = (await jRes.json()) as { count: number; sampleJsonl: string };
         setEpisodeCount(jData.count);
         setJsonlPreview(jData.sampleJsonl);
+      }
+      if (stRes.ok) {
+        setRuntimeStatus(await stRes.json());
       }
     } finally {
       setLoading(false);
@@ -265,6 +273,14 @@ export function AdminConsoleClient() {
         <div className="admin-brand">
           <h1>convini-mate · Operator Console</h1>
           <span className="admin-store-tag">GS25 wirye-central-plaza</span>
+          {runtimeStatus && (
+            <span className="admin-store-tag">
+              LLM:{" "}
+              {runtimeStatus.llm.configured
+                ? `${runtimeStatus.llm.provider} (${runtimeStatus.llm.model})`
+                : "deterministic (zero-key)"}
+            </span>
+          )}
         </div>
         <div className="admin-actions">
           <button
