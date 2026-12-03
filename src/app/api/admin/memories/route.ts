@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import {
   deleteContextMemory,
   listContextMemories,
@@ -7,7 +8,10 @@ import {
 } from "@/lib/db";
 import type { MemoryCategory } from "@/lib/types";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const unauthorized = requireAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const memories = listContextMemories(false);
     return NextResponse.json({ memories });
@@ -18,6 +22,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const unauthorized = requireAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const body = (await request.json()) as {
       category?: MemoryCategory;
@@ -53,6 +60,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
+  const unauthorized = requireAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const body = (await request.json()) as {
       id?: number;
@@ -89,6 +99,9 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const unauthorized = requireAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const idParam = request.nextUrl.searchParams.get("id");
     const id = idParam ? parseInt(idParam, 10) : NaN;

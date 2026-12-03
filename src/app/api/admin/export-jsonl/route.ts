@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import { buildCanonicalEpisodes, exportEpisodesJsonl } from "@/lib/swarm-pipeline";
 
 export async function GET(request: NextRequest) {
+  const unauthorized = requireAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const preview = request.nextUrl.searchParams.get("preview") === "1";
     if (preview) {

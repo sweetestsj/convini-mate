@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import { listSwarmRuns } from "@/lib/db";
 import { runOfflineAgentSwarm } from "@/lib/swarm-pipeline";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const unauthorized = requireAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const runs = listSwarmRuns(10);
     return NextResponse.json({ runs });
@@ -13,6 +17,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const unauthorized = requireAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     let autoApplyProposals = false;
     try {

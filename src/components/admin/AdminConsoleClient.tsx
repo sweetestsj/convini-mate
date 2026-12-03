@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   Brain,
@@ -9,6 +10,8 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Lock,
+  LogOut,
   Plus,
   RefreshCw,
   Send,
@@ -89,6 +92,13 @@ export function AdminConsoleClient() {
     delivery: { provider: string; channel: string };
   } | null>(null);
 
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [passphraseInput, setPassphraseInput] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
   // Add Memory form state
   const [newCategory, setNewCategory] = useState<MemoryCategory>("store_fact");
   const [newProductCat, setNewProductCat] = useState("");
@@ -106,6 +116,12 @@ export function AdminConsoleClient() {
         fetch("/api/admin/export-jsonl?preview=1", { cache: "no-store" }),
         fetch("/api/admin/status", { cache: "no-store" }),
       ]);
+
+      if ([mRes, sRes, jRes, stRes].some((r) => r.status === 401)) {
+        setAuthEnabled(true);
+        setAuthenticated(false);
+        return;
+      }
 
       if (bRes.ok) {
         const bData = (await bRes.json()) as { briefings: DailyBriefing[] };
@@ -133,8 +149,69 @@ export function AdminConsoleClient() {
   }
 
   useEffect(() => {
-    void refreshAll();
+    let active = true;
+    async function init() {
+      try {
+        const res = await fetch("/api/admin/auth", { cache: "no-store" });
+        if (!active) return;
+        if (res.ok) {
+          const data = (await res.json()) as { authEnabled: boolean; authenticated: boolean };
+          setAuthEnabled(data.authEnabled);
+          setAuthenticated(data.authenticated);
+          setAuthChecked(true);
+          if (data.authenticated) {
+            await refreshAll();
+          } else {
+            setLoading(false);
+          }
+          return;
+        }
+      } catch {
+        // Fallback to loading console if auth check fails unexpectedly
+      }
+      if (!active) return;
+      setAuthChecked(true);
+      setAuthenticated(true);
+      await refreshAll();
+    }
+    void init();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  async function handleOperatorSignIn(e: React.FormEvent) {
+    e.preventDefault();
+    if (!passphraseInput.trim()) return;
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passphrase: passphraseInput }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setAuthError(data.error ?? "Invalid operator passphrase");
+        return;
+      }
+      setPassphraseInput("");
+      setAuthenticated(true);
+      setLoading(true);
+      await refreshAll();
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
+  async function handleOperatorSignOut() {
+    await fetch("/api/admin/auth", { method: "DELETE" });
+    setAuthenticated(false);
+    setSelectedDetail(null);
+    setPassphraseInput("");
+    setAuthError(null);
+  }
 
   function flashNotice(msg: string) {
     setStatusNotice(msg);
@@ -267,6 +344,125 @@ export function AdminConsoleClient() {
   const activeMemCount = memories.filter((m) => m.active === 1).length;
   const latestSwarm = swarmRuns[0] ?? null;
 
+  if (!authChecked) {
+    return (
+      <div className="admin-shell" style={{ display: "grid", placeItems: "center", minHeight: "100vh" }}>
+        <p style={{ color: "#64748b", fontSize: 14 }}>Checking operator session...</p>
+      </div>
+    );
+  }
+
+  if (authEnabled && !authenticated) {
+    return (
+      <div
+        className="admin-shell"
+        style={{
+          display: "grid",
+          placeItems: "center",
+          minHeight: "100vh",
+          padding: 24,
+        }}
+      >
+        <div
+          className="admin-card"
+          style={{
+            width: "100%",
+            maxWidth: 420,
+            padding: 28,
+            display: "flex",
+            flexDirection: "column",
+            gap: 16,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 10,
+                background: "#0f766e",
+                color: "#ffffff",
+                display: "grid",
+                placeItems: "center",
+              }}
+            >
+              <Lock size={18} />
+            </div>
+            <div>
+              <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
+                convini-mate · Operator Sign-In
+              </h1>
+              <p style={{ fontSize: 13, color: "#64748b", margin: "2px 0 0" }}>
+                GS25 wirye-central-plaza · Protected Admin Console
+              </p>
+            </div>
+          </div>
+
+          <p style={{ fontSize: 13, color: "#475569", margin: 0, lineHeight: 1.5 }}>
+            Enter the operator passphrase configured in <code>ADMIN_PASSPHRASE</code> to access
+            audit logs, Context Database controls, and the offline Agent Swarm console.
+          </p>
+
+          <form
+            onSubmit={(e) => void handleOperatorSignIn(e)}
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          >
+            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, fontWeight: 600 }}>
+              <span>Operator Passphrase</span>
+              <input
+                type="password"
+                id="admin-passphrase-input"
+                value={passphraseInput}
+                onChange={(e) => setPassphraseInput(e.target.value)}
+                placeholder="Enter operator passphrase"
+                autoComplete="current-password"
+                autoFocus
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  fontSize: 14,
+                }}
+              />
+            </label>
+
+            {authError && (
+              <div
+                role="alert"
+                style={{
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  color: "#b91c1c",
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  fontSize: 13,
+                }}
+              >
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              id="admin-signin-submit"
+              className="admin-btn primary"
+              disabled={signingIn || !passphraseInput.trim()}
+              style={{ justifyContent: "center", padding: "10px 14px" }}
+            >
+              <Lock size={15} />
+              <span>{signingIn ? "Signing in..." : "Sign In to Operator Console"}</span>
+            </button>
+          </form>
+
+          <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: 12, fontSize: 12, color: "#64748b" }}>
+            The pure-Korean Owner App (<Link href="/">/</Link>) remains open and unaffected for store
+            morning ordering.
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="admin-shell">
       <header className="admin-topbar">
@@ -315,6 +511,17 @@ export function AdminConsoleClient() {
             <ExternalLink size={15} />
             <span>Owner App (Korean)</span>
           </a>
+          {authEnabled && (
+            <button
+              type="button"
+              id="admin-signout"
+              className="admin-btn"
+              onClick={() => void handleOperatorSignOut()}
+            >
+              <LogOut size={15} />
+              <span>Sign Out</span>
+            </button>
+          )}
         </div>
       </header>
 
