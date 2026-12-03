@@ -44,8 +44,10 @@ export function buildPureKoreanPushMessage(briefing: DailyBriefing, appBaseUrl: 
 export class ConsoleWebhookDeliveryProvider implements DeliveryProvider {
   name = "console-webhook";
   channel: DeliveryChannel;
+  private webhookUrl?: string;
 
-  constructor(private webhookUrl?: string) {
+  constructor(webhookUrl?: string) {
+    this.webhookUrl = webhookUrl;
     this.channel = webhookUrl ? "webhook" : "console_preview";
   }
 
@@ -122,16 +124,23 @@ export class ConsoleWebhookDeliveryProvider implements DeliveryProvider {
 export class KakaoAlimTalkDeliveryProvider implements DeliveryProvider {
   name = "kakao-alimtalk";
   channel: DeliveryChannel = "kakao_alimtalk";
+  private config: {
+    endpoint: string;
+    apiKey: string;
+    senderKey: string;
+    templateCode: string;
+    recipientPhone: string;
+  };
 
-  constructor(
-    private config: {
-      endpoint: string;
-      apiKey: string;
-      senderKey: string;
-      templateCode: string;
-      recipientPhone: string;
-    }
-  ) {}
+  constructor(config: {
+    endpoint: string;
+    apiKey: string;
+    senderKey: string;
+    templateCode: string;
+    recipientPhone: string;
+  }) {
+    this.config = config;
+  }
 
   async sendMorningBriefing(briefing: DailyBriefing, appBaseUrl: string): Promise<DeliveryReceipt> {
     const messagePreviewKo = buildPureKoreanPushMessage(briefing, appBaseUrl);
