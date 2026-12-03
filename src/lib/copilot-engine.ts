@@ -8,6 +8,7 @@ import {
 } from "./db";
 import { detectProductCategory, ingestChatCorrection } from "./memory-ingestor";
 import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
+import { planCopilotTurnWithLlm } from "./providers/llm";
 import type {
   CopilotMessage,
   DailyBriefing,
@@ -88,95 +89,143 @@ export async function processCopilotMessage(params: {
     message: trimmed,
   });
 
-  // Determine plan mutations based on Korean intent & category matching
-  const qtyHint = parseKoreanQuantityHint(trimmed);
-  const matchedCat = detectProductCategory(trimmed);
-  const wantsDecrease =
-    /줄여|줄이|빼|덜|폐기|남았|남아|재고.*많|창고.*남|안\s*팔|가볍게/.test(trimmed);
-  const wantsIncrease =
-    /늘려|늘리|추가|더\s*넣|더\s*시켜|넉넉|품절|다\s*팔|부족|운동회|행사|장터|축제|단체|많이/.test(
-      trimmed
-    );
   const wantsReset = /원래대로|초기화|처음대로/.test(trimmed);
-
   const mutations: PlanDiffEntry[] = [];
   let updatedPlan: OrderPlanItem[] = [...existing.current_plan];
+  let llmReplyKo: string | null = null;
+  let copilotEngine: "gemini" | "openai" | "deterministic" = "deterministic";
 
   if (wantsReset) {
     updatedPlan = existing.draft_plan.map((item) => ({ ...item, ownerAdjusted: false }));
   } else {
-    const targetIds = new Set<string>();
+    // Try optional LLM provider first (returns null immediately if no API key is configured)
+    const llmTurn = await planCopilotTurnWithLlm({
+      ownerMessage: trimmed,
+      currentPlan: existing.current_plan,
+      weather: existing.weather,
+      memories: listContextMemories(true),
+    });
 
-    if (matchedCat) {
-      const found = updatedPlan.find((p) => p.categoryKo === matchedCat.productCategoryKo);
-      if (found) targetIds.add(found.id);
-    }
+    if (llmTurn) {
+      copilotEngine = llmTurn.provider;
+      llmReplyKo = llmTurn.replyKo;
+      const adjMap = new Map(llmTurn.adjustments.map((a) => [a.itemId, a]));
 
-    // Event-based multi-category boost when no specific product was named
-    if (targetIds.size === 0 && /운동회|소풍|행사|장터|축제|학교|학원|광장/.test(trimmed)) {
-      targetIds.add("snacks");
-      targetIds.add("cold_drink");
-      targetIds.add("kimbap");
-    }
-
-    // Weather-based multi-category adjustment
-    if (targetIds.size === 0 && /비|소나기|우산/.test(trimmed)) {
-      targetIds.add("umbrella");
-      targetIds.add("warm_snack");
-    }
-    if (targetIds.size === 0 && /추워|춥|한파|쌀쌀/.test(trimmed)) {
-      targetIds.add("warm_snack");
-    }
-    if (targetIds.size === 0 && /미세먼지|황사/.test(trimmed)) {
-      targetIds.add("mask");
-      targetIds.add("cold_drink");
-    }
-
-    if (targetIds.size > 0 && (wantsDecrease || wantsIncrease || qtyHint.exactQty !== undefined || qtyHint.deltaQty !== undefined || qtyHint.isHalf || qtyHint.isDouble)) {
       updatedPlan = updatedPlan.map((item) => {
-        if (!targetIds.has(item.id)) return item;
+        const adj = adjMap.get(item.id);
+        if (!adj || adj.newQty === item.suggestedQty) return item;
 
-        let newQty = item.suggestedQty;
-        if (qtyHint.exactQty !== undefined) {
-          newQty = qtyHint.exactQty;
-        } else if (qtyHint.deltaQty !== undefined) {
-          newQty = item.suggestedQty + qtyHint.deltaQty;
-        } else if (qtyHint.isHalf) {
-          newQty = Math.max(1, Math.round(item.suggestedQty / 2));
-        } else if (qtyHint.isDouble) {
-          newQty = Math.round(item.suggestedQty * 2);
-        } else if (wantsDecrease && !wantsIncrease) {
-          const step = Math.max(2, Math.round(item.suggestedQty * 0.2));
-          newQty = item.suggestedQty - step;
-        } else if (wantsIncrease) {
-          const step = Math.max(2, Math.round(item.suggestedQty * 0.2));
-          newQty = item.suggestedQty + step;
-        }
-
-        newQty = Math.max(0, Math.min(200, newQty));
-        if (newQty === item.suggestedQty) return item;
-
-        const nextDir = computeDirectionKo(item.baseQty, newQty);
+        const nextDir = computeDirectionKo(item.baseQty, adj.newQty);
         mutations.push({
           itemId: item.id,
           categoryKo: item.categoryKo,
           categoryEn: item.categoryEn,
           draftQty: item.suggestedQty,
-          currentQty: newQty,
-          deltaQty: newQty - item.suggestedQty,
+          currentQty: adj.newQty,
+          deltaQty: adj.newQty - item.suggestedQty,
           draftDirectionKo: item.directionKo,
           currentDirectionKo: nextDir,
         });
 
         return {
           ...item,
-          suggestedQty: newQty,
-          deltaPercent: computeDeltaPercent(item.baseQty, newQty),
+          suggestedQty: adj.newQty,
+          deltaPercent: computeDeltaPercent(item.baseQty, adj.newQty),
           directionKo: nextDir,
-          reasonKo: `사장님 말씀("${trimmed.slice(0, 26)}")을 바로 반영해 조정했습니다.`,
+          reasonKo: adj.reasonKo,
           ownerAdjusted: true,
         };
       });
+    } else {
+      // Zero-key deterministic Korean NLP fallback
+      const qtyHint = parseKoreanQuantityHint(trimmed);
+      const matchedCat = detectProductCategory(trimmed);
+      const wantsDecrease =
+        /줄여|줄이|빼|덜|폐기|남았|남아|재고.*많|창고.*남|안\s*팔|가볍게/.test(trimmed);
+      const wantsIncrease =
+        /늘려|늘리|추가|더\s*넣|더\s*시켜|넉넉|품절|다\s*팔|부족|운동회|행사|장터|축제|단체|많이/.test(
+          trimmed
+        );
+
+      const targetIds = new Set<string>();
+
+      if (matchedCat) {
+        const found = updatedPlan.find((p) => p.categoryKo === matchedCat.productCategoryKo);
+        if (found) targetIds.add(found.id);
+      }
+
+      if (targetIds.size === 0 && /운동회|소풍|행사|장터|축제|학교|학원|광장/.test(trimmed)) {
+        targetIds.add("snacks");
+        targetIds.add("cold_drink");
+        targetIds.add("kimbap");
+      }
+
+      if (targetIds.size === 0 && /비|소나기|우산/.test(trimmed)) {
+        targetIds.add("umbrella");
+        targetIds.add("warm_snack");
+      }
+      if (targetIds.size === 0 && /추워|춥|한파|쌀쌀/.test(trimmed)) {
+        targetIds.add("warm_snack");
+      }
+      if (targetIds.size === 0 && /미세먼지|황사/.test(trimmed)) {
+        targetIds.add("mask");
+        targetIds.add("cold_drink");
+      }
+
+      if (
+        targetIds.size > 0 &&
+        (wantsDecrease ||
+          wantsIncrease ||
+          qtyHint.exactQty !== undefined ||
+          qtyHint.deltaQty !== undefined ||
+          qtyHint.isHalf ||
+          qtyHint.isDouble)
+      ) {
+        updatedPlan = updatedPlan.map((item) => {
+          if (!targetIds.has(item.id)) return item;
+
+          let newQty = item.suggestedQty;
+          if (qtyHint.exactQty !== undefined) {
+            newQty = qtyHint.exactQty;
+          } else if (qtyHint.deltaQty !== undefined) {
+            newQty = item.suggestedQty + qtyHint.deltaQty;
+          } else if (qtyHint.isHalf) {
+            newQty = Math.max(1, Math.round(item.suggestedQty / 2));
+          } else if (qtyHint.isDouble) {
+            newQty = Math.round(item.suggestedQty * 2);
+          } else if (wantsDecrease && !wantsIncrease) {
+            const step = Math.max(2, Math.round(item.suggestedQty * 0.2));
+            newQty = item.suggestedQty - step;
+          } else if (wantsIncrease) {
+            const step = Math.max(2, Math.round(item.suggestedQty * 0.2));
+            newQty = item.suggestedQty + step;
+          }
+
+          newQty = Math.max(0, Math.min(200, newQty));
+          if (newQty === item.suggestedQty) return item;
+
+          const nextDir = computeDirectionKo(item.baseQty, newQty);
+          mutations.push({
+            itemId: item.id,
+            categoryKo: item.categoryKo,
+            categoryEn: item.categoryEn,
+            draftQty: item.suggestedQty,
+            currentQty: newQty,
+            deltaQty: newQty - item.suggestedQty,
+            draftDirectionKo: item.directionKo,
+            currentDirectionKo: nextDir,
+          });
+
+          return {
+            ...item,
+            suggestedQty: newQty,
+            deltaPercent: computeDeltaPercent(item.baseQty, newQty),
+            directionKo: nextDir,
+            reasonKo: `사장님 말씀("${trimmed.slice(0, 26)}")을 바로 반영해 조정했습니다.`,
+            ownerAdjusted: true,
+          };
+        });
+      }
     }
   }
 
@@ -200,6 +249,8 @@ export async function processCopilotMessage(params: {
 
   if (wantsReset) {
     replyParts.push("네, 오늘 발주 계획을 처음 추천드린 수량으로 깔끔하게 되돌려 놓았습니다.");
+  } else if (llmReplyKo) {
+    replyParts.push(llmReplyKo);
   } else if (mutations.length > 0) {
     const changeDescriptions = mutations.map((m) => {
       const verb = m.deltaQty > 0 ? "늘렸습니다" : "줄였습니다";
@@ -248,6 +299,7 @@ export async function processCopilotMessage(params: {
 
   appendStateEvent(briefingDate, "copilot_turn", "owner", {
     inputMode,
+    engine: copilotEngine,
     message: trimmed,
     mutationCount: mutations.length,
     ingestedMemoryIds: extractedMemories.map((m) => m.id),

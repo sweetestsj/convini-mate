@@ -8,6 +8,7 @@ import {
 import { ingestEvaluationFeedback, ingestPlanOverrideFeedback } from "./memory-ingestor";
 import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
 import { fetchWiryeLocalNews } from "./providers/news";
+import { enhanceBriefingSummaryKo } from "./providers/llm";
 import { fetchWiryeWeather } from "./providers/weather";
 import type {
   ContextMemory,
@@ -232,7 +233,15 @@ export async function ensureDailyBriefing(
   const [weather, news] = await Promise.all([fetchWiryeWeather(), fetchWiryeLocalNews()]);
   const activeMemories = listContextMemories(true);
   const draftPlan = buildDraftPlan(weather, news, activeMemories);
-  const summaryKo = buildKoreanSummary(weather, news, draftPlan, activeMemories);
+  const deterministicSummaryKo = buildKoreanSummary(weather, news, draftPlan, activeMemories);
+  const llmSummary = await enhanceBriefingSummaryKo({
+    weather,
+    news,
+    plan: draftPlan,
+    memories: activeMemories,
+  });
+  const summaryKo = llmSummary?.summaryKo ?? deterministicSummaryKo;
+  const summaryEngine = llmSummary?.provider ?? "deterministic";
   const planDiff = computePlanDiff(draftPlan, draftPlan);
   const contextSnapshot = activeMemories.slice(0, 12).map((m) => ({
     id: m.id,
@@ -266,6 +275,7 @@ export async function ensureDailyBriefing(
     appendStateEvent(dateStr, "generated", "admin", {
       regenerated: true,
       memoriesInjected: contextSnapshot.length,
+      summaryEngine,
     });
     appendStateEvent(dateStr, "delivered", "system", { channel: "morning_briefing" });
   } else {
@@ -294,6 +304,7 @@ export async function ensureDailyBriefing(
       weatherSource: weather.source,
       newsCount: news.length,
       memoriesInjected: contextSnapshot.length,
+      summaryEngine,
     });
     appendStateEvent(dateStr, "delivered", "system", {
       channel: "morning_briefing",
