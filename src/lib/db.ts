@@ -8,6 +8,8 @@ import type {
   ContextMemory,
   CopilotMessage,
   DailyBriefing,
+  DeliveryChannel,
+  DeliveryStatus,
   LocalNewsItem,
   MemoryCategory,
   MemorySourceType,
@@ -66,6 +68,9 @@ function initSchema(db: DatabaseSync) {
       current_plan_json TEXT NOT NULL,
       final_plan_json TEXT,
       plan_diff_json TEXT NOT NULL,
+      delivered_at TEXT,
+      delivery_channel TEXT,
+      delivery_status TEXT,
       first_opened_at TEXT,
       last_opened_at TEXT,
       open_count INTEGER NOT NULL DEFAULT 0,
@@ -126,6 +131,19 @@ function initSchema(db: DatabaseSync) {
       created_at TEXT NOT NULL
     );
   `);
+
+  // Idempotent migration for existing databases created before delivery tracking columns
+  const cols = db.prepare("PRAGMA table_info(daily_briefings)").all() as Array<{ name: string }>;
+  const colNames = new Set(cols.map((c) => c.name));
+  if (!colNames.has("delivered_at")) {
+    db.exec("ALTER TABLE daily_briefings ADD COLUMN delivered_at TEXT;");
+  }
+  if (!colNames.has("delivery_channel")) {
+    db.exec("ALTER TABLE daily_briefings ADD COLUMN delivery_channel TEXT;");
+  }
+  if (!colNames.has("delivery_status")) {
+    db.exec("ALTER TABLE daily_briefings ADD COLUMN delivery_status TEXT;");
+  }
 }
 
 function seedInitialDataIfEmpty(db: DatabaseSync) {
@@ -604,6 +622,9 @@ interface BriefingRow {
   current_plan_json: string;
   final_plan_json: string | null;
   plan_diff_json: string;
+  delivered_at: string | null;
+  delivery_channel: DeliveryChannel | null;
+  delivery_status: DeliveryStatus | null;
   first_opened_at: string | null;
   last_opened_at: string | null;
   open_count: number;
@@ -628,6 +649,9 @@ function mapBriefingRow(row: BriefingRow): DailyBriefing {
     current_plan: JSON.parse(row.current_plan_json),
     final_plan: row.final_plan_json ? JSON.parse(row.final_plan_json) : null,
     plan_diff: JSON.parse(row.plan_diff_json),
+    delivered_at: row.delivered_at ?? null,
+    delivery_channel: row.delivery_channel ?? null,
+    delivery_status: row.delivery_status ?? null,
     first_opened_at: row.first_opened_at,
     last_opened_at: row.last_opened_at,
     open_count: row.open_count,

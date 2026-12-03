@@ -11,12 +11,14 @@ import {
   Eye,
   Plus,
   RefreshCw,
+  Send,
   Trash2,
 } from "lucide-react";
 import type {
   ContextMemory,
   CopilotMessage,
   DailyBriefing,
+  DeliveryReceipt,
   MemoryCategory,
   StateEvent,
   SwarmRunReport,
@@ -77,6 +79,8 @@ export function AdminConsoleClient() {
   const [selectedDetail, setSelectedDetail] = useState<EpisodeDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
+  const [pushing, setPushing] = useState(false);
+  const [lastDeliveryReceipt, setLastDeliveryReceipt] = useState<DeliveryReceipt | null>(null);
   const [runningSwarm, setRunningSwarm] = useState(false);
   const [autoApplySwarm, setAutoApplySwarm] = useState(true);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -218,6 +222,27 @@ export function AdminConsoleClient() {
     }
   }
 
+  async function handlePushMorningBriefing() {
+    setPushing(true);
+    try {
+      const res = await fetch("/api/cron/morning-briefing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ forceRegenerate: false, actor: "admin" }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { receipt: DeliveryReceipt };
+        setLastDeliveryReceipt(data.receipt);
+        await refreshAll();
+        flashNotice(
+          `Morning briefing push ${data.receipt.status} via ${data.receipt.provider} (${data.receipt.channel}).`
+        );
+      }
+    } finally {
+      setPushing(false);
+    }
+  }
+
   // Compute KPIs
   const totalEpisodes = briefings.length;
   const readEpisodes = briefings.filter((b) => b.open_count > 0).length;
@@ -244,13 +269,23 @@ export function AdminConsoleClient() {
         <div className="admin-actions">
           <button
             type="button"
-            id="admin-regen-today"
+            id="admin-push-morning"
             className="admin-btn primary"
+            onClick={() => void handlePushMorningBriefing()}
+            disabled={pushing}
+          >
+            <Send size={15} />
+            <span>{pushing ? "Pushing..." : "Push Morning Briefing"}</span>
+          </button>
+          <button
+            type="button"
+            id="admin-regen-today"
+            className="admin-btn"
             onClick={() => void handleRegenerateToday()}
             disabled={regenerating}
           >
             <RefreshCw size={15} />
-            <span>{regenerating ? "Regenerating..." : "Regenerate Today's Briefing"}</span>
+            <span>{regenerating ? "Regenerating..." : "Regenerate Today"}</span>
           </button>
           <a
             href="/api/admin/export-jsonl"
@@ -359,6 +394,34 @@ export function AdminConsoleClient() {
         {/* TAB 1: HISTORY AUDIT & EPISODE INSPECTOR */}
         {activeTab === "audit" && (
           <>
+            {lastDeliveryReceipt && (
+              <section className="admin-panel" aria-label="Latest Morning Push Receipt">
+                <div className="admin-panel-header">
+                  <h2 className="admin-panel-title">
+                    Latest Morning Push Receipt ({lastDeliveryReceipt.channel} ·{" "}
+                    {lastDeliveryReceipt.status})
+                  </h2>
+                  <button
+                    type="button"
+                    className="admin-btn"
+                    onClick={() => setLastDeliveryReceipt(null)}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <div style={{ padding: 16 }}>
+                  <pre className="admin-code-box" style={{ whiteSpace: "pre-wrap" }}>
+                    {lastDeliveryReceipt.messagePreviewKo}
+                  </pre>
+                  {lastDeliveryReceipt.error && (
+                    <p style={{ color: "#b91c1c", fontSize: 12, marginTop: 8 }}>
+                      Error: {lastDeliveryReceipt.error}
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
             <section className="admin-panel">
               <div className="admin-panel-header">
                 <h2 className="admin-panel-title">Daily Briefing Audit Log</h2>
@@ -372,6 +435,7 @@ export function AdminConsoleClient() {
                     <tr>
                       <th>Date</th>
                       <th>Lifecycle</th>
+                      <th>Delivery</th>
                       <th>Read Tracking</th>
                       <th>Rating</th>
                       <th>Owner Memo (Korean)</th>
@@ -383,7 +447,7 @@ export function AdminConsoleClient() {
                   <tbody>
                     {loading ? (
                       <tr>
-                        <td colSpan={8}>Loading episodes...</td>
+                        <td colSpan={9}>Loading episodes...</td>
                       </tr>
                     ) : (
                       briefings.map((b) => (
@@ -393,6 +457,30 @@ export function AdminConsoleClient() {
                           </td>
                           <td>
                             <span className={`admin-badge status-${b.status}`}>{b.status}</span>
+                          </td>
+                          <td>
+                            {b.delivery_status ? (
+                              <div>
+                                <span
+                                  className={`admin-badge ${
+                                    b.delivery_status === "sent"
+                                      ? "status-finalized"
+                                      : b.delivery_status === "failed"
+                                      ? "sev-high"
+                                      : "status-delivered"
+                                  }`}
+                                >
+                                  {b.delivery_status} · {b.delivery_channel ?? "default"}
+                                </span>
+                                <div style={{ fontSize: 11, color: "var(--admin-ink-muted)", marginTop: 2 }}>
+                                  {formatShortTs(b.delivered_at)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: "var(--admin-ink-muted)", fontSize: 12 }}>
+                                Not pushed
+                              </span>
+                            )}
                           </td>
                           <td>
                             {b.open_count > 0 ? (
