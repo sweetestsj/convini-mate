@@ -1,0 +1,920 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  Activity,
+  Brain,
+  CheckCircle2,
+  Cpu,
+  Download,
+  ExternalLink,
+  Eye,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import type {
+  ContextMemory,
+  CopilotMessage,
+  DailyBriefing,
+  MemoryCategory,
+  StateEvent,
+  SwarmRunReport,
+} from "@/lib/types";
+
+type AdminTab = "audit" | "memories" | "swarm";
+
+interface EpisodeDetail {
+  briefing: DailyBriefing;
+  messages: CopilotMessage[];
+  events: StateEvent[];
+}
+
+const PRODUCT_CATEGORIES = [
+  "",
+  "김밥·삼각김밥",
+  "도시락·샌드위치",
+  "따뜻한 음료·호빵",
+  "시원한 음료·생수",
+  "우산·우비",
+  "마스크·휴지",
+  "간식·과자",
+];
+
+function ratingPillStyle(rating: number | null): React.CSSProperties {
+  if (!rating) return { background: "#f1f5f9", color: "#64748b" };
+  const map: Record<number, { bg: string; fg: string }> = {
+    5: { bg: "#16794b", fg: "#ffffff" },
+    4: { bg: "#4e9f3d", fg: "#ffffff" },
+    3: { bg: "#d49a1a", fg: "#ffffff" },
+    2: { bg: "#d96b27", fg: "#ffffff" },
+    1: { bg: "#c0392b", fg: "#ffffff" },
+  };
+  const c = map[rating] ?? { bg: "#64748b", fg: "#ffffff" };
+  return { background: c.bg, color: c.fg };
+}
+
+function formatShortTs(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function AdminConsoleClient() {
+  const [activeTab, setActiveTab] = useState<AdminTab>("audit");
+  const [briefings, setBriefings] = useState<DailyBriefing[]>([]);
+  const [memories, setMemories] = useState<ContextMemory[]>([]);
+  const [swarmRuns, setSwarmRuns] = useState<SwarmRunReport[]>([]);
+  const [jsonlPreview, setJsonlPreview] = useState<string>("");
+  const [episodeCount, setEpisodeCount] = useState<number>(0);
+
+  const [selectedDetail, setSelectedDetail] = useState<EpisodeDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [regenerating, setRegenerating] = useState(false);
+  const [runningSwarm, setRunningSwarm] = useState(false);
+  const [autoApplySwarm, setAutoApplySwarm] = useState(true);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Add Memory form state
+  const [newCategory, setNewCategory] = useState<MemoryCategory>("store_fact");
+  const [newProductCat, setNewProductCat] = useState("");
+  const [newRuleKo, setNewRuleKo] = useState("");
+  const [newRuleEn, setNewRuleEn] = useState("");
+  const [newHint, setNewHint] = useState("+15%");
+  const [savingMem, setSavingMem] = useState(false);
+
+  async function refreshAll() {
+    try {
+      const [bRes, mRes, sRes, jRes] = await Promise.all([
+        fetch("/api/briefings", { cache: "no-store" }),
+        fetch("/api/admin/memories", { cache: "no-store" }),
+        fetch("/api/admin/swarm-run", { cache: "no-store" }),
+        fetch("/api/admin/export-jsonl?preview=1", { cache: "no-store" }),
+      ]);
+
+      if (bRes.ok) {
+        const bData = (await bRes.json()) as { briefings: DailyBriefing[] };
+        setBriefings(bData.briefings);
+      }
+      if (mRes.ok) {
+        const mData = (await mRes.json()) as { memories: ContextMemory[] };
+        setMemories(mData.memories);
+      }
+      if (sRes.ok) {
+        const sData = (await sRes.json()) as { runs: SwarmRunReport[] };
+        setSwarmRuns(sData.runs);
+      }
+      if (jRes.ok) {
+        const jData = (await jRes.json()) as { count: number; sampleJsonl: string };
+        setEpisodeCount(jData.count);
+        setJsonlPreview(jData.sampleJsonl);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshAll();
+  }, []);
+
+  function flashNotice(msg: string) {
+    setStatusNotice(msg);
+    setTimeout(() => setStatusNotice((c) => (c === msg ? null : c)), 4500);
+  }
+
+  async function handleInspectDate(dateStr: string) {
+    const res = await fetch(`/api/briefings/${dateStr}`, { cache: "no-store" });
+    if (res.ok) {
+      const detail = (await res.json()) as EpisodeDetail;
+      setSelectedDetail(detail);
+    }
+  }
+
+  async function handleRegenerateToday() {
+    setRegenerating(true);
+    try {
+      const res = await fetch("/api/briefings/today", { method: "POST" });
+      if (res.ok) {
+        await refreshAll();
+        flashNotice("Regenerated today's briefing with live Wirye weather, local news, and active Context DB memories.");
+      }
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
+  async function handleCreateMemory(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newRuleKo.trim() || !newRuleEn.trim()) return;
+    setSavingMem(true);
+    try {
+      const res = await fetch("/api/admin/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: newCategory,
+          product_category: newProductCat || null,
+          rule_ko: newRuleKo.trim(),
+          rule_en: newRuleEn.trim(),
+          adjustment_hint: newHint || null,
+          confidence: 0.85,
+        }),
+      });
+      if (res.ok) {
+        setNewRuleKo("");
+        setNewRuleEn("");
+        await refreshAll();
+        flashNotice("Added new store memory to Context Database.");
+      }
+    } finally {
+      setSavingMem(false);
+    }
+  }
+
+  async function handleToggleMemory(mem: ContextMemory) {
+    const res = await fetch("/api/admin/memories", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: mem.id, active: mem.active === 1 ? 0 : 1 }),
+    });
+    if (res.ok) {
+      await refreshAll();
+    }
+  }
+
+  async function handleDeleteMemory(id: number) {
+    const res = await fetch(`/api/admin/memories?id=${id}`, { method: "DELETE" });
+    if (res.ok) {
+      await refreshAll();
+      flashNotice(`Deleted memory #${id}.`);
+    }
+  }
+
+  async function handleRunSwarm() {
+    setRunningSwarm(true);
+    try {
+      const res = await fetch("/api/admin/swarm-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoApplyProposals: autoApplySwarm }),
+      });
+      if (res.ok) {
+        await refreshAll();
+        flashNotice(
+          autoApplySwarm
+            ? "Offline Agent Swarm completed and applied synthesized memories to Context DB."
+            : "Offline Agent Swarm evaluation completed."
+        );
+      }
+    } finally {
+      setRunningSwarm(false);
+    }
+  }
+
+  // Compute KPIs
+  const totalEpisodes = briefings.length;
+  const readEpisodes = briefings.filter((b) => b.open_count > 0).length;
+  const readRatePct = totalEpisodes ? Math.round((readEpisodes / totalEpisodes) * 100) : 0;
+  const rated = briefings.filter((b) => b.rating !== null);
+  const avgRating = rated.length
+    ? (rated.reduce((s, b) => s + (b.rating ?? 0), 0) / rated.length).toFixed(2)
+    : "—";
+  const avgOverridePct = totalEpisodes
+    ? Math.round(
+        (briefings.reduce((s, b) => s + b.plan_diff.overrideRate, 0) / totalEpisodes) * 100
+      )
+    : 0;
+  const activeMemCount = memories.filter((m) => m.active === 1).length;
+  const latestSwarm = swarmRuns[0] ?? null;
+
+  return (
+    <div className="admin-shell">
+      <header className="admin-topbar">
+        <div className="admin-brand">
+          <h1>convini-mate · Operator Console</h1>
+          <span className="admin-store-tag">GS25 wirye-central-plaza</span>
+        </div>
+        <div className="admin-actions">
+          <button
+            type="button"
+            id="admin-regen-today"
+            className="admin-btn primary"
+            onClick={() => void handleRegenerateToday()}
+            disabled={regenerating}
+          >
+            <RefreshCw size={15} />
+            <span>{regenerating ? "Regenerating..." : "Regenerate Today's Briefing"}</span>
+          </button>
+          <a
+            href="/api/admin/export-jsonl"
+            className="admin-btn"
+            download="convini-mate-episodes.jsonl"
+          >
+            <Download size={15} />
+            <span>Export JSONL</span>
+          </a>
+          <a href="/" target="_blank" rel="noopener noreferrer" className="admin-btn">
+            <ExternalLink size={15} />
+            <span>Owner App (Korean)</span>
+          </a>
+        </div>
+      </header>
+
+      <main className="admin-main">
+        {statusNotice && (
+          <div
+            style={{
+              background: "#e6f6f4",
+              border: "1px solid #99d8cf",
+              color: "#0f5952",
+              padding: "10px 14px",
+              borderRadius: 10,
+              fontSize: 13,
+              fontWeight: 600,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <CheckCircle2 size={16} />
+            <span>{statusNotice}</span>
+          </div>
+        )}
+
+        {/* KPI Strip */}
+        <section className="admin-kpi-grid" aria-label="Operational metrics">
+          <div className="admin-kpi-card">
+            <div className="admin-kpi-label">Total Episodes</div>
+            <div className="admin-kpi-value">{totalEpisodes}</div>
+            <div className="admin-kpi-sub">Daily briefings logged</div>
+          </div>
+          <div className="admin-kpi-card">
+            <div className="admin-kpi-label">Owner Read Rate</div>
+            <div className="admin-kpi-value">{readRatePct}%</div>
+            <div className="admin-kpi-sub">
+              {readEpisodes} of {totalEpisodes} opened
+            </div>
+          </div>
+          <div className="admin-kpi-card">
+            <div className="admin-kpi-label">Avg 5-Point Rating</div>
+            <div className="admin-kpi-value">{avgRating}</div>
+            <div className="admin-kpi-sub">{rated.length} evaluated day(s)</div>
+          </div>
+          <div className="admin-kpi-card">
+            <div className="admin-kpi-label">Draft-vs-Final Override</div>
+            <div className="admin-kpi-value">{avgOverridePct}%</div>
+            <div className="admin-kpi-sub">Mean items adjusted per day</div>
+          </div>
+          <div className="admin-kpi-card">
+            <div className="admin-kpi-label">Active Store Memories</div>
+            <div className="admin-kpi-value">{activeMemCount}</div>
+            <div className="admin-kpi-sub">{memories.length} total in Context DB</div>
+          </div>
+        </section>
+
+        {/* Navigation Tabs */}
+        <div className="admin-tabs" role="tablist">
+          <button
+            type="button"
+            id="admin-tab-audit"
+            role="tab"
+            aria-selected={activeTab === "audit"}
+            className={`admin-tab ${activeTab === "audit" ? "active" : ""}`}
+            onClick={() => setActiveTab("audit")}
+          >
+            <Activity size={16} />
+            <span>History Audit &amp; Traces</span>
+          </button>
+          <button
+            type="button"
+            id="admin-tab-memories"
+            role="tab"
+            aria-selected={activeTab === "memories"}
+            className={`admin-tab ${activeTab === "memories" ? "active" : ""}`}
+            onClick={() => setActiveTab("memories")}
+          >
+            <Brain size={16} />
+            <span>Context Database ({activeMemCount})</span>
+          </button>
+          <button
+            type="button"
+            id="admin-tab-swarm"
+            role="tab"
+            aria-selected={activeTab === "swarm"}
+            className={`admin-tab ${activeTab === "swarm" ? "active" : ""}`}
+            onClick={() => setActiveTab("swarm")}
+          >
+            <Cpu size={16} />
+            <span>Agent Swarm &amp; JSONL Export</span>
+          </button>
+        </div>
+
+        {/* TAB 1: HISTORY AUDIT & EPISODE INSPECTOR */}
+        {activeTab === "audit" && (
+          <>
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <h2 className="admin-panel-title">Daily Briefing Audit Log</h2>
+                <span className="admin-mono" style={{ color: "var(--admin-ink-muted)" }}>
+                  Click Inspect to view Draft-vs-Final diffs, Korean chat traces &amp; append-only state events
+                </span>
+              </div>
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Lifecycle</th>
+                      <th>Read Tracking</th>
+                      <th>Rating</th>
+                      <th>Owner Memo (Korean)</th>
+                      <th>Plan Diff</th>
+                      <th>Injected Memories</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loading ? (
+                      <tr>
+                        <td colSpan={8}>Loading episodes...</td>
+                      </tr>
+                    ) : (
+                      briefings.map((b) => (
+                        <tr key={b.briefing_date}>
+                          <td className="admin-mono" style={{ fontWeight: 600 }}>
+                            {b.briefing_date}
+                          </td>
+                          <td>
+                            <span className={`admin-badge status-${b.status}`}>{b.status}</span>
+                          </td>
+                          <td>
+                            {b.open_count > 0 ? (
+                              <div>
+                                <span style={{ color: "#15803d", fontWeight: 600 }}>
+                                  Read ({b.open_count}x)
+                                </span>
+                                <div style={{ fontSize: 11, color: "var(--admin-ink-muted)" }}>
+                                  First: {formatShortTs(b.first_opened_at)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: "#b45309", fontWeight: 600 }}>Unread</span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="admin-badge" style={ratingPillStyle(b.rating)}>
+                              {b.rating ? `${b.rating} / 5` : "Pending"}
+                            </span>
+                          </td>
+                          <td style={{ maxWidth: 280 }}>
+                            {b.evaluation_memo ? (
+                              <span>{b.evaluation_memo}</span>
+                            ) : (
+                              <span style={{ color: "var(--admin-ink-muted)" }}>—</span>
+                            )}
+                          </td>
+                          <td className="admin-mono">
+                            {b.plan_diff.changedCount} / {b.plan_diff.totalItems} (
+                            {Math.round(b.plan_diff.overrideRate * 100)}%)
+                          </td>
+                          <td className="admin-mono">{b.context_snapshot.length} rules</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="admin-btn"
+                              onClick={() => void handleInspectDate(b.briefing_date)}
+                            >
+                              <Eye size={14} />
+                              <span>Inspect</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {selectedDetail && (
+              <section className="admin-panel" aria-label="Episode Inspector">
+                <div className="admin-panel-header">
+                  <h2 className="admin-panel-title">
+                    Episode Inspector · {selectedDetail.briefing.briefing_date} (
+                    {selectedDetail.briefing.status})
+                  </h2>
+                  <button
+                    type="button"
+                    className="admin-btn"
+                    onClick={() => setSelectedDetail(null)}
+                  >
+                    Close Inspector
+                  </button>
+                </div>
+
+                <div className="admin-inspector-grid">
+                  {/* Draft vs Final Diff */}
+                  <div className="admin-subcard">
+                    <h3>Draft vs Current/Final Plan Diff</h3>
+                    {selectedDetail.briefing.plan_diff.entries.length === 0 ? (
+                      <p style={{ fontSize: 13, color: "var(--admin-ink-muted)" }}>
+                        No overrides — owner accepted the draft quantities as-is.
+                      </p>
+                    ) : (
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>Category</th>
+                            <th>Draft</th>
+                            <th>Final/Curr</th>
+                            <th>Delta</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedDetail.briefing.plan_diff.entries.map((d) => (
+                            <tr key={d.itemId}>
+                              <td>
+                                <strong>{d.categoryEn}</strong>
+                                <div style={{ fontSize: 12, color: "var(--admin-ink-muted)" }}>
+                                  {d.categoryKo}
+                                </div>
+                              </td>
+                              <td className="admin-mono">{d.draftQty}</td>
+                              <td className="admin-mono">{d.currentQty}</td>
+                              <td
+                                className="admin-mono"
+                                style={{
+                                  fontWeight: 700,
+                                  color: d.deltaQty > 0 ? "#15803d" : "#b91c1c",
+                                }}
+                              >
+                                {d.deltaQty > 0 ? `+${d.deltaQty}` : d.deltaQty}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+
+                  {/* Injected Context Snapshot */}
+                  <div className="admin-subcard">
+                    <h3>Injected Context DB Snapshot ({selectedDetail.briefing.context_snapshot.length})</h3>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      {selectedDetail.briefing.context_snapshot.map((m) => (
+                        <div
+                          key={m.id}
+                          style={{
+                            padding: "8px 10px",
+                            background: "var(--admin-surface-subtle)",
+                            borderRadius: 8,
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between" }}>
+                            <span className="admin-mono">
+                              #{m.id} · {m.category}
+                            </span>
+                            <span className="admin-mono">conf {m.confidence}</span>
+                          </div>
+                          <div style={{ marginTop: 4, fontWeight: 600 }}>{m.rule_en}</div>
+                          <div style={{ color: "var(--admin-ink-muted)" }}>{m.rule_ko}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Copilot Conversation Trace */}
+                  <div className="admin-subcard">
+                    <h3>Copilot Interaction Trace ({selectedDetail.messages.length} turns)</h3>
+                    {selectedDetail.messages.length === 0 ? (
+                      <p style={{ fontSize: 13, color: "var(--admin-ink-muted)" }}>
+                        No copilot messages on this date.
+                      </p>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {selectedDetail.messages.map((msg) => (
+                          <div
+                            key={msg.id}
+                            style={{
+                              padding: "8px 10px",
+                              borderRadius: 8,
+                              background: msg.role === "owner" ? "#e6f6f4" : "#f8fafc",
+                              border: "1px solid var(--admin-border)",
+                              fontSize: 13,
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                fontSize: 11,
+                                color: "var(--admin-ink-muted)",
+                                marginBottom: 4,
+                              }}
+                            >
+                              <strong>
+                                {msg.role.toUpperCase()} ({msg.input_mode})
+                              </strong>
+                              <span>{formatShortTs(msg.created_at)}</span>
+                            </div>
+                            <div>{msg.content}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Append-Only State Events */}
+                  <div className="admin-subcard">
+                    <h3>Append-Only State Events ({selectedDetail.events.length})</h3>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      {selectedDetail.events.map((ev) => (
+                        <div
+                          key={ev.id}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "flex-start",
+                            gap: 10,
+                            fontSize: 12,
+                            padding: "6px 8px",
+                            borderBottom: "1px solid #edf1f5",
+                          }}
+                        >
+                          <div>
+                            <span className="admin-badge status-opened" style={{ marginRight: 6 }}>
+                              {ev.event_type}
+                            </span>
+                            <span className="admin-mono" style={{ color: "var(--admin-ink-muted)" }}>
+                              by {ev.actor}
+                            </span>
+                            <div
+                              className="admin-mono"
+                              style={{ fontSize: 11, color: "var(--admin-ink-muted)", marginTop: 3 }}
+                            >
+                              {JSON.stringify(ev.payload)}
+                            </div>
+                          </div>
+                          <span style={{ fontSize: 11, color: "var(--admin-ink-muted)", whiteSpace: "nowrap" }}>
+                            {formatShortTs(ev.created_at)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+          </>
+        )}
+
+        {/* TAB 2: CONTEXT DATABASE / STORE MEMORY MANAGER */}
+        {activeTab === "memories" && (
+          <section className="admin-panel">
+            <div className="admin-panel-header">
+              <h2 className="admin-panel-title">
+                Persistent Context Database (Closed-Loop Store Memory)
+              </h2>
+              <span className="admin-mono" style={{ color: "var(--admin-ink-muted)" }}>
+                Active memories are automatically injected into every daily briefing &amp; copilot turn
+              </span>
+            </div>
+
+            <form className="admin-form-grid" onSubmit={(e) => void handleCreateMemory(e)}>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
+                  Memory Category
+                </label>
+                <select
+                  className="admin-select"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
+                >
+                  <option value="store_fact">store_fact</option>
+                  <option value="weather_rule">weather_rule</option>
+                  <option value="waste_pattern">waste_pattern</option>
+                  <option value="local_event">local_event</option>
+                  <option value="category_preference">category_preference</option>
+                  <option value="owner_correction">owner_correction</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
+                  Product Category (Optional)
+                </label>
+                <select
+                  className="admin-select"
+                  value={newProductCat}
+                  onChange={(e) => setNewProductCat(e.target.value)}
+                >
+                  {PRODUCT_CATEGORIES.map((c) => (
+                    <option key={c || "all"} value={c}>
+                      {c || "Store-wide / General"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
+                  Adjustment Hint
+                </label>
+                <select
+                  className="admin-select"
+                  value={newHint}
+                  onChange={(e) => setNewHint(e.target.value)}
+                >
+                  <option value="+25%">+25%</option>
+                  <option value="+15%">+15%</option>
+                  <option value="+10%">+10%</option>
+                  <option value="-10%">-10%</option>
+                  <option value="-15%">-15%</option>
+                  <option value="boost_rain">boost_rain</option>
+                  <option value="keep_pattern">keep_pattern</option>
+                </select>
+              </div>
+              <div style={{ gridColumn: "1 / -1", display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 10 }}>
+                <input
+                  type="text"
+                  className="admin-input"
+                  placeholder="Korean rule (shown/used in owner briefing)"
+                  value={newRuleKo}
+                  onChange={(e) => setNewRuleKo(e.target.value)}
+                  required
+                />
+                <input
+                  type="text"
+                  className="admin-input"
+                  placeholder="English rule summary (for operator & Agent Swarm)"
+                  value={newRuleEn}
+                  onChange={(e) => setNewRuleEn(e.target.value)}
+                  required
+                />
+                <button type="submit" className="admin-btn primary" disabled={savingMem}>
+                  <Plus size={15} />
+                  <span>{savingMem ? "Saving..." : "Add Memory"}</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Status</th>
+                    <th>Category &amp; Product</th>
+                    <th>Rule (English / Korean)</th>
+                    <th>Hint</th>
+                    <th>Provenance</th>
+                    <th>Conf / Evid</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {memories.map((m) => (
+                    <tr key={m.id} style={{ opacity: m.active ? 1 : 0.55 }}>
+                      <td className="admin-mono">#{m.id}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="admin-btn"
+                          onClick={() => void handleToggleMemory(m)}
+                        >
+                          {m.active ? "Active" : "Paused"}
+                        </button>
+                      </td>
+                      <td>
+                        <span className="admin-badge status-opened">{m.category}</span>
+                        {m.product_category && (
+                          <div style={{ fontSize: 12, marginTop: 4 }}>{m.product_category}</div>
+                        )}
+                      </td>
+                      <td style={{ maxWidth: 420 }}>
+                        <div style={{ fontWeight: 600 }}>{m.rule_en}</div>
+                        <div style={{ fontSize: 12, color: "var(--admin-ink-muted)", marginTop: 3 }}>
+                          {m.rule_ko}
+                        </div>
+                      </td>
+                      <td className="admin-mono">{m.adjustment_hint ?? "—"}</td>
+                      <td>
+                        <span className="admin-badge status-delivered">{m.source_type}</span>
+                        {m.source_date && (
+                          <div className="admin-mono" style={{ fontSize: 11, marginTop: 3 }}>
+                            {m.source_date}
+                          </div>
+                        )}
+                      </td>
+                      <td className="admin-mono">
+                        {Math.round(m.confidence * 100)}% ({m.evidence_count}x)
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="admin-btn danger"
+                          aria-label={`Delete memory ${m.id}`}
+                          onClick={() => void handleDeleteMemory(m.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 3: AGENT SWARM PIPELINE & JSONL EXPORT */}
+        {activeTab === "swarm" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <div>
+                  <h2 className="admin-panel-title">Offline Agent Swarm Evaluation Pipeline</h2>
+                  <p style={{ fontSize: 12, color: "var(--admin-ink-muted)", marginTop: 2 }}>
+                    Runs 4 specialized critics (WeatherSensitivityCritic, WasteStockoutAuditor,
+                    OwnerAlignmentAnalyst, MemoryPolicySynthesizer) over canonical JSONL episodes.
+                  </p>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={autoApplySwarm}
+                      onChange={(e) => setAutoApplySwarm(e.target.checked)}
+                    />
+                    Auto-apply synthesized memories to Context DB
+                  </label>
+                  <button
+                    type="button"
+                    id="admin-run-swarm"
+                    className="admin-btn primary"
+                    onClick={() => void handleRunSwarm()}
+                    disabled={runningSwarm}
+                  >
+                    <Cpu size={15} />
+                    <span>{runningSwarm ? "Running Swarm..." : "Run Offline Agent Swarm"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {latestSwarm ? (
+                <div className="admin-inspector-grid">
+                  <div className="admin-subcard">
+                    <h3>
+                      Latest Swarm Findings (Run #{latestSwarm.id} ·{" "}
+                      {formatShortTs(latestSwarm.created_at)})
+                    </h3>
+                    {latestSwarm.findings.map((f, idx) => (
+                      <div
+                        key={`${f.agentName}-${idx}`}
+                        style={{
+                          padding: 10,
+                          border: "1px solid var(--admin-border)",
+                          borderRadius: 8,
+                          fontSize: 13,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                          <strong>{f.agentName}</strong>
+                          <span className={`admin-badge sev-${f.severity}`}>{f.severity}</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: "var(--admin-ink-muted)" }}>{f.role}</div>
+                        <p style={{ marginTop: 6 }}>{f.summary}</p>
+                        <p style={{ marginTop: 4, fontSize: 12, color: "#0f766e", fontWeight: 600 }}>
+                          Recommendation: {f.recommendedAction}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="admin-subcard">
+                    <h3>Synthesized Memory Proposals &amp; Prompt Patches</h3>
+                    {latestSwarm.memory_proposals.length === 0 ? (
+                      <p style={{ fontSize: 13, color: "var(--admin-ink-muted)" }}>
+                        No new memory proposals generated in this run.
+                      </p>
+                    ) : (
+                      latestSwarm.memory_proposals.map((p, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: 10,
+                            background: "var(--admin-accent-soft)",
+                            borderRadius: 8,
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between" }}>
+                            <strong>
+                              {p.category} · {p.product_category ?? "General"} ({p.adjustment_hint})
+                            </strong>
+                            <span className="admin-badge status-finalized">
+                              {p.applied ? "Applied to DB" : "Proposed"}
+                            </span>
+                          </div>
+                          <div style={{ marginTop: 4, fontWeight: 600 }}>{p.rule_en}</div>
+                          <div style={{ color: "var(--admin-ink-muted)", marginTop: 2 }}>
+                            {p.rule_ko}
+                          </div>
+                        </div>
+                      ))
+                    )}
+
+                    <h3 style={{ marginTop: 10 }}>Prompt / Policy Patch Suggestions</h3>
+                    <ul style={{ paddingLeft: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 6 }}>
+                      {latestSwarm.prompt_patch_suggestions.map((patch, idx) => (
+                        <li key={idx}>{patch}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ padding: 20, fontSize: 13, color: "var(--admin-ink-muted)" }}>
+                  No Agent Swarm runs recorded yet. Click <strong>Run Offline Agent Swarm</strong> to
+                  evaluate all {episodeCount} canonical episodes.
+                </div>
+              )}
+            </section>
+
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <div>
+                  <h2 className="admin-panel-title">
+                    Canonical JSONL Episode Export ({episodeCount} episodes ready)
+                  </h2>
+                  <p style={{ fontSize: 12, color: "var(--admin-ink-muted)", marginTop: 2 }}>
+                    Schema v1.0.0 — includes lifecycle, weather/news, injected Context DB snapshot,
+                    draft/final plan diffs, Korean chat traces, state events, and 5-point outcome.
+                  </p>
+                </div>
+                <a
+                  href="/api/admin/export-jsonl"
+                  className="admin-btn primary"
+                  download="convini-mate-episodes.jsonl"
+                >
+                  <Download size={15} />
+                  <span>Download .jsonl</span>
+                </a>
+              </div>
+              <div style={{ padding: 16 }}>
+                <pre className="admin-code-box">
+                  {jsonlPreview || "No episodes available yet."}
+                </pre>
+              </div>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
