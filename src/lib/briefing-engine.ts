@@ -506,3 +506,22 @@ export function evaluateBriefing(params: {
     ingestedMemories,
   };
 }
+
+/**
+ * Completely reset a day's briefing (clears plan overrides, chat history,
+ * read tracking, evaluation/memo, and state events for that date) and
+ * generates a brand-new briefing from current weather, news, and Context DB.
+ */
+export async function resetDailyBriefing(
+  dateStr = getKstDateString(0)
+): Promise<DailyBriefing> {
+  const db = getDb();
+  inFlightBriefings.delete(dateStr);
+
+  db.prepare("DELETE FROM copilot_messages WHERE briefing_date = ?").run(dateStr);
+  db.prepare("DELETE FROM state_events WHERE briefing_date = ?").run(dateStr);
+  db.prepare("DELETE FROM daily_briefings WHERE briefing_date = ?").run(dateStr);
+
+  return ensureDailyBriefing(dateStr, false);
+}
+
