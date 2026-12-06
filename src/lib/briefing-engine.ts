@@ -217,13 +217,11 @@ function buildKoreanSummary(
   return parts.join(" ");
 }
 
-/**
- * Ensure today's (or a requested date's) briefing exists in SQLite.
- * If forceRegenerate is true, refreshes live weather/news and rebuilds draft from current Context DB.
- */
-export async function ensureDailyBriefing(
-  dateStr = getKstDateString(0),
-  forceRegenerate = false
+const inFlightBriefings = new Map<string, Promise<DailyBriefing>>();
+
+async function generateAndPersistBriefing(
+  dateStr: string,
+  forceRegenerate: boolean
 ): Promise<DailyBriefing> {
   const existing = getBriefingByDate(dateStr);
   if (existing && !forceRegenerate) {
@@ -253,8 +251,9 @@ export async function ensureDailyBriefing(
 
   const db = getDb();
   const ts = nowIso();
+  const latestExisting = getBriefingByDate(dateStr);
 
-  if (existing && forceRegenerate) {
+  if (latestExisting && forceRegenerate) {
     db.prepare(
       `UPDATE daily_briefings
        SET status = 'delivered', weather_json = ?, news_json = ?, summary_ko = ?,
@@ -278,9 +277,9 @@ export async function ensureDailyBriefing(
       summaryEngine,
     });
     appendStateEvent(dateStr, "delivered", "system", { channel: "morning_briefing" });
-  } else {
-    db.prepare(
-      `INSERT INTO daily_briefings (
+  } else if (!latestExisting) {
+    const insertRes = db.prepare(
+      `INSERT OR IGNORE INTO daily_briefings (
         id, briefing_date, status, weather_json, news_json, summary_ko, context_snapshot_json,
         draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
         first_opened_at, last_opened_at, open_count, finalized_at, rating, evaluation_memo, evaluated_at,
@@ -300,19 +299,47 @@ export async function ensureDailyBriefing(
       ts
     );
 
-    appendStateEvent(dateStr, "generated", "system", {
-      weatherSource: weather.source,
-      newsCount: news.length,
-      memoriesInjected: contextSnapshot.length,
-      summaryEngine,
-    });
-    appendStateEvent(dateStr, "delivered", "system", {
-      channel: "morning_briefing",
-      cutoffKo: "오전 10시",
-    });
+    if (Number(insertRes.changes) > 0) {
+      appendStateEvent(dateStr, "generated", "system", {
+        weatherSource: weather.source,
+        newsCount: news.length,
+        memoriesInjected: contextSnapshot.length,
+        summaryEngine,
+      });
+      appendStateEvent(dateStr, "delivered", "system", {
+        channel: "morning_briefing",
+        cutoffKo: "오전 10시",
+      });
+    }
   }
 
   return getBriefingByDate(dateStr)!;
+}
+
+/**
+ * Ensure today's (or a requested date's) briefing exists in SQLite.
+ * Deduplicates concurrent calls (e.g., React Strict Mode double-mount) and uses
+ * INSERT OR IGNORE so parallel requests never fail on the UNIQUE date constraint.
+ */
+export async function ensureDailyBriefing(
+  dateStr = getKstDateString(0),
+  forceRegenerate = false
+): Promise<DailyBriefing> {
+  if (!forceRegenerate) {
+    const existing = getBriefingByDate(dateStr);
+    if (existing) return existing;
+
+    const pending = inFlightBriefings.get(dateStr);
+    if (pending) return pending;
+
+    const promise = generateAndPersistBriefing(dateStr, false).finally(() => {
+      inFlightBriefings.delete(dateStr);
+    });
+    inFlightBriefings.set(dateStr, promise);
+    return promise;
+  }
+
+  return generateAndPersistBriefing(dateStr, true);
 }
 
 export function markBriefingOpened(dateStr: string): DailyBriefing | null {
