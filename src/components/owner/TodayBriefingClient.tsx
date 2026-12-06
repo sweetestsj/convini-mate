@@ -9,6 +9,7 @@ import {
   Mic,
   MicOff,
   Newspaper,
+  RotateCcw,
   Send,
   Sparkles,
 } from "lucide-react";
@@ -62,6 +63,7 @@ export function TodayBriefingClient() {
   const [listening, setListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [finalizing, setFinalizing] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [rating, setRating] = useState<number | null>(null);
   const [memo, setMemo] = useState("");
   const [savingEval, setSavingEval] = useState(false);
@@ -233,6 +235,33 @@ export function TodayBriefingClient() {
     }
   }
 
+  async function handleResetToday() {
+    if (resetting) return;
+    const confirmed = window.confirm(
+      "오늘 발주 내용과 대화, 평가를 모두 지우고 처음부터 다시 시작할까요?"
+    );
+    if (!confirmed) return;
+
+    setResetting(true);
+    try {
+      const res = await fetch("/api/briefings/today/reset", { method: "POST" });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          briefing: DailyBriefing;
+          messages: CopilotMessage[];
+        };
+        setBriefing(data.briefing);
+        setMessages(data.messages);
+        setRating(null);
+        setMemo("");
+        setChatInput("");
+        showToast("오늘 발주 안내를 처음부터 새로 준비했습니다.");
+      }
+    } finally {
+      setResetting(false);
+    }
+  }
+
   if (loading || !briefing) {
     return (
       <div className="owner-container">
@@ -257,10 +286,22 @@ export function TodayBriefingClient() {
           </span>
         </div>
         <h1 className="owner-date-title">{formatKoreanDate(briefing.briefing_date)} 발주 안내</h1>
-        <p className="owner-cutoff-note">
-          <Clock size={16} />
-          <span>아침 발주 마감: 오전 10시 전까지 확인해 주세요</span>
-        </p>
+        <div className="owner-header-actions">
+          <p className="owner-cutoff-note">
+            <Clock size={16} />
+            <span>아침 발주 마감: 오전 10시 전까지 확인해 주세요</span>
+          </p>
+          <button
+            type="button"
+            id="owner-reset-today-btn"
+            className="owner-reset-btn"
+            onClick={() => void handleResetToday()}
+            disabled={resetting}
+          >
+            <RotateCcw size={16} />
+            <span>{resetting ? "초기화 중..." : "오늘 발주 초기화"}</span>
+          </button>
+        </div>
       </header>
 
       {toastKo && <div className="owner-toast" role="status">{toastKo}</div>}

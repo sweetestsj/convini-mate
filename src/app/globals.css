@@ -119,6 +119,44 @@ select {
   gap: 6px;
 }
 
+.owner-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.owner-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  min-height: 40px;
+  border-radius: 12px;
+  border: 1.5px solid #e7c5bf;
+  background: var(--owner-red-soft);
+  color: var(--owner-red);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, transform 0.08s ease;
+}
+
+.owner-reset-btn:hover {
+  background: #fadbd8;
+}
+
+.owner-reset-btn:active {
+  transform: scale(0.97);
+}
+
+.owner-reset-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .owner-status-pill {
   display: inline-flex;
   align-items: center;
