@@ -14,6 +14,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  RotateCcw,
   Send,
   Trash2,
 } from "lucide-react";
@@ -82,6 +83,7 @@ export function AdminConsoleClient() {
   const [selectedDetail, setSelectedDetail] = useState<EpisodeDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [pushing, setPushing] = useState(false);
   const [lastDeliveryReceipt, setLastDeliveryReceipt] = useState<DeliveryReceipt | null>(null);
   const [runningSwarm, setRunningSwarm] = useState(false);
@@ -328,6 +330,35 @@ export function AdminConsoleClient() {
     }
   }
 
+  async function handleResetTodayBriefing() {
+    const confirmed = window.confirm(
+      "Reset today's briefing? This clears today's chat history, edits, read count, and evaluation, and generates a fresh briefing."
+    );
+    if (!confirmed) return;
+
+    setResetting(true);
+    try {
+      const res = await fetch("/api/admin/reset-today", { method: "POST" });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as { resetDate: string };
+        if (selectedDetail?.briefing.briefing_date === data.resetDate) {
+          setSelectedDetail(null);
+        }
+        setLastDeliveryReceipt(null);
+        await refreshAll();
+        flashNotice(
+          `Reset today's briefing (${data.resetDate}) cleanly — cleared edits, chat, read count, and rating, and generated a fresh briefing.`
+        );
+      }
+    } finally {
+      setResetting(false);
+    }
+  }
+
   // Compute KPIs
   const totalEpisodes = briefings.length;
   const readEpisodes = briefings.filter((b) => b.open_count > 0).length;
@@ -498,6 +529,16 @@ export function AdminConsoleClient() {
           >
             <RefreshCw size={15} />
             <span>{regenerating ? "Regenerating..." : "Regenerate Today"}</span>
+          </button>
+          <button
+            type="button"
+            id="admin-reset-today"
+            className="admin-btn danger"
+            onClick={() => void handleResetTodayBriefing()}
+            disabled={resetting}
+          >
+            <RotateCcw size={15} />
+            <span>{resetting ? "Resetting..." : "Reset Today's Briefing"}</span>
           </button>
           <a
             href="/api/admin/export-jsonl"
