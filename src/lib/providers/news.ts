@@ -1,10 +1,12 @@
-import { nowIso } from "../date";
 import type { LocalNewsItem } from "../types";
 
 export interface LocalNewsProvider {
   name: string;
   fetchLocalNews(): Promise<LocalNewsItem[]>;
 }
+
+const MAX_NEWS_AGE_DAYS = 14;
+const MAX_NEWS_ITEMS = 5;
 
 function classifyNewsImpact(title: string): {
   impactTagKo: LocalNewsItem["impactTagKo"];
@@ -33,11 +35,12 @@ function decodeXmlEntities(input: string): string {
     .trim();
 }
 
-function parseGoogleNewsRss(xml: string): LocalNewsItem[] {
+export function parseGoogleNewsRss(xml: string): LocalNewsItem[] {
   const items: LocalNewsItem[] = [];
+  const seenTitles = new Set<string>();
   const itemMatches = xml.match(/<item>[\s\S]*?<\/item>/g) ?? [];
 
-  for (const block of itemMatches.slice(0, 6)) {
+  for (const block of itemMatches) {
     const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? "";
     const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] ?? "";
     const rawPubDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] ?? "";
@@ -46,13 +49,17 @@ function parseGoogleNewsRss(xml: string): LocalNewsItem[] {
     const fullTitle = decodeXmlEntities(rawTitle);
     // Google News appends " - Publisher" to title; strip trailing publisher for clean Korean display
     const cleanTitle = fullTitle.replace(/\s+-\s+[^-]+$/, "").trim();
-    if (!cleanTitle) continue;
+    if (!cleanTitle || seenTitles.has(cleanTitle)) continue;
 
+    const parsedDate = rawPubDate ? new Date(rawPubDate) : null;
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) continue;
+
+    seenTitles.add(cleanTitle);
     const tags = classifyNewsImpact(cleanTitle);
     items.push({
       title: cleanTitle,
       link: decodeXmlEntities(rawLink),
-      publishedAt: rawPubDate ? new Date(rawPubDate).toISOString() : nowIso(),
+      publishedAt: parsedDate.toISOString(),
       sourceName: decodeXmlEntities(rawSource) || "지역 소식",
       ...tags,
     });
@@ -61,60 +68,63 @@ function parseGoogleNewsRss(xml: string): LocalNewsItem[] {
   return items;
 }
 
-function buildFallbackLocalNews(): LocalNewsItem[] {
-  const ts = nowIso();
-  return [
-    {
-      title: "위례중앙광장 주말 주민 장터 및 야외 문화행사 안내",
-      link: "https://news.google.com/search?q=%EC%9C%84%EB%A1%80%EC%A4%91%EC%95%99%EA%B4%91%EC%9E%A5&hl=ko&gl=KR",
-      publishedAt: ts,
-      sourceName: "성남 지역소식",
-      impactTagKo: "행사",
-      impactTagEn: "event",
-    },
-    {
-      title: "성남 수정구 위례동 인근 학원가 하교 시간대 보행 안전 점검",
-      link: "https://news.google.com/search?q=%EC%9C%84%EB%A1%80%EB%8F%99&hl=ko&gl=KR",
-      publishedAt: ts,
-      sourceName: "경기 지역뉴스",
-      impactTagKo: "학교",
-      impactTagEn: "school",
-    },
-    {
-      title: "위례신도시 트램 및 광장 주변 상권 활성화 소식",
-      link: "https://news.google.com/search?q=%EC%9C%84%EB%A1%80%EC%8B%A0%EB%8F%84%EC%8B%9C&hl=ko&gl=KR",
-      publishedAt: ts,
-      sourceName: "위례 생활정보",
-      impactTagKo: "동네소식",
-      impactTagEn: "local",
-    },
-  ];
+/**
+ * Keep only fresh local news within maxAgeDays, sorted newest first.
+ */
+export function filterFreshNews(
+  items: LocalNewsItem[],
+  now = new Date(),
+  maxAgeDays = MAX_NEWS_AGE_DAYS
+): LocalNewsItem[] {
+  const cutoffMs = now.getTime() - maxAgeDays * 86400 * 1000;
+  return items
+    .filter((item) => {
+      const ms = Date.parse(item.publishedAt);
+      return !Number.isNaN(ms) && ms >= cutoffMs;
+    })
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
+    .slice(0, MAX_NEWS_ITEMS);
+}
+
+async function fetchRssQuery(queryText: string): Promise<LocalNewsItem[]> {
+  const query = encodeURIComponent(queryText);
+  const url = `https://news.google.com/rss/search?q=${query}&hl=ko&gl=KR&ceid=KR:ko`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      cache: "no-store",
+      headers: { "User-Agent": "convini-mate/1.0" },
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    return filterFreshNews(parseGoogleNewsRss(xml));
+  } catch {
+    clearTimeout(timeout);
+    return [];
+  }
 }
 
 export class GoogleNewsRssProvider implements LocalNewsProvider {
   name = "google-news-rss";
 
   async fetchLocalNews(): Promise<LocalNewsItem[]> {
-    const query = encodeURIComponent("위례광장 OR 위례중앙광장 OR 위례신도시 행사 OR 성남 수정구 위례");
-    const url = `https://news.google.com/rss/search?q=${query}&hl=ko&gl=KR&ceid=KR:ko`;
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        cache: "no-store",
-        headers: { "User-Agent": "convini-mate/1.0" },
-      });
-      clearTimeout(timeout);
-
-      if (!res.ok) return buildFallbackLocalNews();
-      const xml = await res.text();
-      const parsed = parseGoogleNewsRss(xml);
-      return parsed.length > 0 ? parsed : buildFallbackLocalNews();
-    } catch {
-      return buildFallbackLocalNews();
+    // Prefer very recent news from the past 7 days around Wirye Plaza / Sujeong-gu
+    const fresh7d = await fetchRssQuery(
+      "(위례광장 OR 위례중앙광장 OR 위례신도시 OR 위례동) when:7d"
+    );
+    if (fresh7d.length >= 2) {
+      return fresh7d;
     }
+
+    // Expand to 14 days if 7-day window was sparse; never return stale or fake placeholder headlines
+    const fresh14d = await fetchRssQuery(
+      "(위례광장 OR 위례중앙광장 OR 위례신도시 OR 성남 수정구 위례) when:14d"
+    );
+    return fresh14d.length > 0 ? fresh14d : fresh7d;
   }
 }
 
