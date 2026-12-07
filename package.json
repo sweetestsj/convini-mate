@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p ${PORT:-5871}",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -p ${PORT:-5871}",
     "lint": "eslint",
     "test": "node --experimental-strip-types --import ./tests/register-ts-loader.mjs --test tests/*.test.ts"
   },
