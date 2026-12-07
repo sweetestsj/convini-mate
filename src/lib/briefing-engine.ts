@@ -8,7 +8,7 @@ import {
 import { ingestEvaluationFeedback, ingestPlanOverrideFeedback } from "./memory-ingestor";
 import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
 import { fetchWiryeLocalNews } from "./providers/news";
-import { enhanceBriefingSummaryKo } from "./providers/llm";
+import { generateBriefingPlanAndSummaryWithLlm } from "./providers/llm";
 import { fetchWiryeWeather } from "./providers/weather";
 import type {
   ContextMemory,
@@ -230,16 +230,38 @@ async function generateAndPersistBriefing(
 
   const [weather, news] = await Promise.all([fetchWiryeWeather(), fetchWiryeLocalNews()]);
   const activeMemories = listContextMemories(true);
-  const draftPlan = buildDraftPlan(weather, news, activeMemories);
-  const deterministicSummaryKo = buildKoreanSummary(weather, news, draftPlan, activeMemories);
-  const llmSummary = await enhanceBriefingSummaryKo({
+  const baselinePlan = buildDraftPlan(weather, news, activeMemories);
+  const deterministicSummaryKo = buildKoreanSummary(weather, news, baselinePlan, activeMemories);
+
+  const llmOutcome = await generateBriefingPlanAndSummaryWithLlm({
+    briefingDate: dateStr,
     weather,
     news,
-    plan: draftPlan,
+    baselinePlan,
     memories: activeMemories,
   });
-  const summaryKo = llmSummary?.summaryKo ?? deterministicSummaryKo;
-  const summaryEngine = llmSummary?.provider ?? "deterministic";
+
+  let draftPlan = baselinePlan;
+  let planEngine: "gemini" | "openai" | "deterministic" = "deterministic";
+  if (llmOutcome.result && llmOutcome.result.planAdjustments.length > 0) {
+    const adjMap = new Map(llmOutcome.result.planAdjustments.map((a) => [a.itemId, a]));
+    draftPlan = baselinePlan.map((item) => {
+      const adj = adjMap.get(item.id);
+      if (!adj) return item;
+      return {
+        ...item,
+        suggestedQty: adj.suggestedQty,
+        deltaPercent: computeDeltaPercent(item.baseQty, adj.suggestedQty),
+        directionKo: computeDirectionKo(item.baseQty, adj.suggestedQty),
+        reasonKo: adj.reasonKo,
+      };
+    });
+    planEngine = llmOutcome.result.provider;
+  }
+
+  const summaryKo = llmOutcome.result?.summaryKo ?? deterministicSummaryKo;
+  const summaryEngine = llmOutcome.result?.provider ?? "deterministic";
+  const llmFallbackReason = llmOutcome.fallbackReason;
   const planDiff = computePlanDiff(draftPlan, draftPlan);
   const contextSnapshot = activeMemories.slice(0, 12).map((m) => ({
     id: m.id,
@@ -275,6 +297,8 @@ async function generateAndPersistBriefing(
       regenerated: true,
       memoriesInjected: contextSnapshot.length,
       summaryEngine,
+      planEngine,
+      ...(llmFallbackReason ? { llmFallbackReason } : {}),
     });
     appendStateEvent(dateStr, "delivered", "system", { channel: "morning_briefing" });
   } else if (!latestExisting) {
@@ -305,6 +329,8 @@ async function generateAndPersistBriefing(
         newsCount: news.length,
         memoriesInjected: contextSnapshot.length,
         summaryEngine,
+        planEngine,
+        ...(llmFallbackReason ? { llmFallbackReason } : {}),
       });
       appendStateEvent(dateStr, "delivered", "system", {
         channel: "morning_briefing",
