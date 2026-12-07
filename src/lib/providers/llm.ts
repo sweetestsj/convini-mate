@@ -65,12 +65,19 @@ export function sanitizeKoreanCopy(text: string): string {
     .trim();
 }
 
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+const GEMINI_404_FALLBACK_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-latest",
+];
+
 export function getLlmRuntimeStatus(): LlmRuntimeStatus {
   if (process.env.GEMINI_API_KEY) {
     return {
       configured: true,
       provider: "gemini",
-      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
     };
   }
   if (process.env.OPENAI_API_KEY) {
@@ -91,14 +98,12 @@ type RawLlmCallResult =
   | { ok: true; text: string; provider: "gemini" | "openai" }
   | { ok: false; reason: string; provider: ActiveLlmProviderName };
 
-async function callGeminiJson(
+async function callSingleGeminiModel(
+  apiKey: string,
+  model: string,
   systemPrompt: string,
   userPrompt: string
-): Promise<RawLlmCallResult> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return { ok: false, reason: "no_api_key", provider: "deterministic" };
-
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+): Promise<RawLlmCallResult & { statusCode?: number }> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -110,7 +115,6 @@ async function callGeminiJson(
       temperature: 0.35,
       responseMimeType: "application/json",
     };
-    // Disable thinking tokens on Gemini 2.5 Flash for fast, reliable JSON responses
     if (/^gemini-2\.5/.test(model)) {
       generationConfig.thinkingConfig = { thinkingBudget: 0 };
     }
@@ -132,13 +136,13 @@ async function callGeminiJson(
       try {
         const errJson = (await res.json()) as { error?: { message?: string } };
         if (errJson.error?.message) {
-          detail = `http_${res.status}: ${errJson.error.message.slice(0, 120)}`;
+          detail = `http_${res.status}: ${errJson.error.message.slice(0, 140)}`;
         }
       } catch {
         // ignore body parse failure
       }
       console.warn(`[convini-mate/llm] Gemini error (${model}): ${detail}`);
-      return { ok: false, reason: detail, provider: "gemini" };
+      return { ok: false, reason: detail, provider: "gemini", statusCode: res.status };
     }
 
     const data = (await res.json()) as {
@@ -146,7 +150,7 @@ async function callGeminiJson(
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? null;
     if (!text) {
-      console.warn(`[convini-mate/llm] Gemini returned empty candidate text`);
+      console.warn(`[convini-mate/llm] Gemini (${model}) returned empty candidate text`);
       return { ok: false, reason: "empty_response", provider: "gemini" };
     }
     return { ok: true, text, provider: "gemini" };
@@ -158,9 +162,32 @@ async function callGeminiJson(
         : err instanceof Error
         ? `fetch_error: ${err.message.slice(0, 100)}`
         : "unknown_fetch_error";
-    console.warn(`[convini-mate/llm] Gemini call failed: ${reason}`);
+    console.warn(`[convini-mate/llm] Gemini (${model}) call failed: ${reason}`);
     return { ok: false, reason, provider: "gemini" };
   }
+}
+
+async function callGeminiJson(
+  systemPrompt: string,
+  userPrompt: string
+): Promise<RawLlmCallResult> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return { ok: false, reason: "no_api_key", provider: "deterministic" };
+
+  const primary = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  const candidates = Array.from(new Set([primary, ...GEMINI_404_FALLBACK_MODELS]));
+
+  let lastResult: RawLlmCallResult = { ok: false, reason: "no_model_tried", provider: "gemini" };
+  for (const model of candidates) {
+    const res = await callSingleGeminiModel(apiKey, model, systemPrompt, userPrompt);
+    if (res.ok) return res;
+    lastResult = res;
+    // Only fall through to next model alias if the model ID itself returned 404
+    if (res.statusCode !== 404) {
+      break;
+    }
+  }
+  return lastResult;
 }
 
 async function callOpenAiJson(
