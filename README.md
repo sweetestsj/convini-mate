@@ -35,6 +35,8 @@ npm install
 npm run dev
 ```
 
-- Owner app (pure Korean): `http://localhost:3000/`
-- Owner history (pure Korean): `http://localhost:3000/history`
-- Operator console (English): `http://localhost:3000/admin`
+Default port is **`5871`** (4-digit hash of `convini-mate`: `3000 + (parseInt(sha256("convini-mate").slice(0, 8), 16) % 7000)`), overridable via `PORT=...`.
+
+- Owner app (pure Korean): `http://localhost:5871/`
+- Owner history (pure Korean): `http://localhost:5871/history`
+- Operator console (English): `http://localhost:5871/admin`
