@@ -138,7 +138,7 @@ function initSchema(db: DatabaseSync) {
     );
   `);
 
-  // Idempotent migration for existing databases created before delivery tracking columns
+  // Idempotent migration for existing databases
   const cols = db.prepare("PRAGMA table_info(daily_briefings)").all() as Array<{ name: string }>;
   const colNames = new Set(cols.map((c) => c.name));
   if (!colNames.has("delivered_at")) {
@@ -149,6 +149,12 @@ function initSchema(db: DatabaseSync) {
   }
   if (!colNames.has("delivery_status")) {
     db.exec("ALTER TABLE daily_briefings ADD COLUMN delivery_status TEXT;");
+  }
+  if (!colNames.has("trends_json")) {
+    db.exec("ALTER TABLE daily_briefings ADD COLUMN trends_json TEXT;");
+  }
+  if (!colNames.has("recommendations_ko_json")) {
+    db.exec("ALTER TABLE daily_briefings ADD COLUMN recommendations_ko_json TEXT;");
   }
 }
 
@@ -622,7 +628,9 @@ interface BriefingRow {
   status: BriefingStatus;
   weather_json: string;
   news_json: string;
+  trends_json?: string | null;
   summary_ko: string;
+  recommendations_ko_json?: string | null;
   context_snapshot_json: string;
   draft_plan_json: string;
   current_plan_json: string;
@@ -649,7 +657,11 @@ function mapBriefingRow(row: BriefingRow): DailyBriefing {
     status: row.status,
     weather: JSON.parse(row.weather_json),
     news: JSON.parse(row.news_json),
+    trends: row.trends_json ? JSON.parse(row.trends_json) : [],
     summary_ko: row.summary_ko,
+    recommendations_ko: row.recommendations_ko_json
+      ? JSON.parse(row.recommendations_ko_json)
+      : [],
     context_snapshot: JSON.parse(row.context_snapshot_json),
     draft_plan: JSON.parse(row.draft_plan_json),
     current_plan: JSON.parse(row.current_plan_json),
