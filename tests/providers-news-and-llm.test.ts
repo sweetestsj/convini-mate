@@ -54,3 +54,53 @@ describe("providers/llm Korean sanitizer", () => {
     assert.equal(containsEnglishLetters(leaked), true);
   });
 });
+
+import { classifyTrendTag, mergeAndDedupeTrends } from "../src/lib/providers/trends";
+
+describe("providers/trends classification and dedupe", () => {
+  it("classifies celebrity/collab, beverage, new release, and viral snack tags accurately", () => {
+    assert.equal(classifyTrendTag("인기 셰프 예능 협업 도시락 출시"), "연예인·방송");
+    assert.equal(classifyTrendTag("제로 탄산 하이볼 음료 인기"), "인기음료");
+    assert.equal(classifyTrendTag("편의점 한정 신상 디저트 출시"), "신상");
+    assert.equal(classifyTrendTag("두바이 초콜릿 과자 품절 대란"), "유행간식");
+  });
+
+  it("merges Gemini-grounded trends ahead of RSS trends and deduplicates titles", () => {
+    const ts = new Date().toISOString();
+    const merged = mergeAndDedupeTrends(
+      [
+        {
+          titleKo: "인기 셰프 협업 매운 컵라면",
+          summaryKo: "예능 방송 이후 품절 대란",
+          tagKo: "연예인·방송",
+          sourceName: "실시간 유행 검색",
+          publishedAt: ts,
+          origin: "gemini_search",
+        },
+      ],
+      [
+        {
+          titleKo: "인기 셰프 협업 매운 컵라면",
+          summaryKo: "중복 기사",
+          tagKo: "연예인·방송",
+          sourceName: "뉴스",
+          publishedAt: ts,
+          origin: "rss",
+        },
+        {
+          titleKo: "편의점 신상 말차 크림빵",
+          summaryKo: "최근 소식",
+          tagKo: "신상",
+          sourceName: "뉴스",
+          publishedAt: ts,
+          origin: "rss",
+        },
+      ]
+    );
+
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].origin, "gemini_search");
+    assert.equal(merged[1].titleKo, "편의점 신상 말차 크림빵");
+  });
+});
+

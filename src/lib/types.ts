@@ -153,13 +153,25 @@ export interface DeliveryReceipt {
   error?: string;
 }
 
+export interface TrendingItem {
+  titleKo: string;
+  summaryKo: string;
+  tagKo: "신상" | "유행간식" | "연예인·방송" | "인기음료";
+  sourceName: string;
+  link?: string;
+  publishedAt: string;
+  origin: "rss" | "gemini_search";
+}
+
 export interface DailyBriefing {
   id: string;
   briefing_date: string;
   status: BriefingStatus;
   weather: WeatherBundle;
   news: LocalNewsItem[];
+  trends: TrendingItem[];
   summary_ko: string;
+  recommendations_ko: string[];
   context_snapshot: Array<{
     id: number;
     category: MemoryCategory;
@@ -204,6 +216,7 @@ export interface CanonicalEpisode {
   environment: {
     weather: WeatherBundle;
     local_news: LocalNewsItem[];
+    trends: TrendingItem[];
   };
   injected_context: DailyBriefing["context_snapshot"];
   draft_plan: OrderPlanItem[];

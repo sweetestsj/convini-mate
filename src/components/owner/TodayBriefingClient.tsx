@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   CloudSun,
+  Flame,
   MessageCircle,
   Mic,
   MicOff,
@@ -17,10 +18,10 @@ import { formatKoreanDate, RATING_LABELS_KO } from "@/lib/date";
 import type { CopilotMessage, DailyBriefing } from "@/lib/types";
 
 const QUICK_PROMPTS_KO = [
-  "김밥 3개 줄여줘",
-  "우산 재고 충분해",
-  "호빵 4개 더 늘려줘",
-  "내일 위례초 행사 있어",
+  "오늘 꼭 더 챙길 간식 뭐야?",
+  "요즘 유행하는 편의점 신상 알려줘",
+  "비 오는 날 폐기 줄이는 팁 알려줘",
+  "내일 위례초 행사 있는데 뭐 준비할까?",
 ];
 
 const RATING_OPTIONS = [
@@ -33,7 +34,7 @@ const RATING_OPTIONS = [
 
 function getStatusKorean(status: DailyBriefing["status"]): { label: string; cls: string } {
   if (status === "evaluated") return { label: "하루 평가 완료", cls: "evaluated" };
-  if (status === "finalized") return { label: "발주 확정됨", cls: "finalized" };
+  if (status === "finalized") return { label: "발주 확인 완료", cls: "finalized" };
   return { label: "발주 준비 중", cls: "ready" };
 }
 
@@ -106,20 +107,6 @@ export function TodayBriefingClient() {
     setTimeout(() => {
       setToastKo((curr) => (curr === text ? null : curr));
     }, 5000);
-  }
-
-  async function handleStepQty(itemId: string, nextQty: number) {
-    if (!briefing) return;
-    const clamped = Math.max(0, nextQty);
-    const res = await fetch(`/api/briefings/${briefing.briefing_date}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ itemId, newQty: clamped }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { briefing: DailyBriefing };
-      setBriefing(data.briefing);
-    }
   }
 
   async function handleSendChat(overrideText?: string, mode: "text" | "voice" = "text") {
@@ -207,7 +194,7 @@ export function TodayBriefingClient() {
       if (res.ok) {
         const data = (await res.json()) as { briefing: DailyBriefing };
         setBriefing(data.briefing);
-        showToast("오늘 발주 계획이 확정되었습니다. 변경하신 내용도 매장 기억에 잘 저장했습니다.");
+        showToast("오늘 발주 확인을 마쳤습니다. 좋은 하루 보내세요!");
       }
     } finally {
       setFinalizing(false);
@@ -304,21 +291,60 @@ export function TodayBriefingClient() {
         </div>
       </header>
 
-      {toastKo && <div className="owner-toast" role="status">{toastKo}</div>}
+      {toastKo && (
+        <div className="owner-toast" role="status">
+          {toastKo}
+        </div>
+      )}
 
-      {/* Daily Summary Card */}
+      {/* Daily Summary & Free-Text Ordering Recommendations */}
       <section className="owner-card" aria-label="오늘의 한눈에 정리">
         <h2 className="owner-card-title">
           <span>오늘의 한눈에 정리</span>
         </h2>
         <p className="owner-summary-text">{briefing.summary_ko}</p>
+
+        {briefing.recommendations_ko.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 4 }}>
+            <h3 style={{ fontSize: 18, fontWeight: 700, color: "var(--owner-green-dark)" }}>
+              오늘 발주 핵심 추천
+            </h3>
+            <ul
+              style={{
+                listStyle: "none",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+                padding: 0,
+              }}
+            >
+              {briefing.recommendations_ko.map((rec, idx) => (
+                <li
+                  key={idx}
+                  style={{
+                    background: "var(--owner-surface-soft)",
+                    borderRadius: 12,
+                    padding: "12px 14px",
+                    fontSize: 17,
+                    lineHeight: 1.6,
+                    color: "var(--owner-ink)",
+                    wordBreak: "keep-all",
+                  }}
+                >
+                  • {rec}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div className="owner-memory-badge">
           <Sparkles size={15} />
           <span>우리 매장 지난 기억 {briefing.context_snapshot.length}건 반영됨</span>
         </div>
       </section>
 
-      {/* Weather & Fine Dust + Local Wirye News */}
+      {/* Weather & Fine Dust + Fresh Local Wirye News */}
       <section className="owner-card" aria-label="위례광장 날씨와 동네 소식">
         <h2 className="owner-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -360,7 +386,7 @@ export function TodayBriefingClient() {
               }}
             >
               <Newspaper size={18} />
-              <span>위례 동네 소식</span>
+              <span>최근 위례 동네 소식</span>
             </div>
             <div className="news-list">
               {briefing.news.slice(0, 3).map((item, idx) => (
@@ -380,82 +406,64 @@ export function TodayBriefingClient() {
         )}
       </section>
 
-      {/* Structured Ordering Plan */}
-      <section className="owner-card" aria-label="오늘의 발주 계획">
-        <h2 className="owner-card-title">
-          <span>오늘의 발주 계획</span>
-          {briefing.plan_diff.changedCount > 0 && (
-            <span className="adjusted-tag">초안에서 {briefing.plan_diff.changedCount}건 조정됨</span>
-          )}
-        </h2>
-
-        <div className="plan-list">
-          {briefing.current_plan.map((item) => {
-            const dirClass =
-              item.directionKo === "늘리기"
-                ? "up"
-                : item.directionKo === "줄이기"
-                ? "down"
-                : "flat";
-            return (
-              <div
-                key={item.id}
-                className={`plan-row ${item.ownerAdjusted ? "adjusted" : ""}`}
-              >
-                <div className="plan-row-top">
-                  <div className="plan-cat-wrap">
-                    <span className="plan-cat-name">{item.categoryKo}</span>
-                    <span className={`dir-badge ${dirClass}`}>{item.directionKo}</span>
-                    {item.ownerAdjusted && <span className="adjusted-tag">직접 조정</span>}
-                  </div>
-                </div>
-                <p className="plan-reason">{item.reasonKo}</p>
-                <div className="plan-controls">
-                  <span className="plan-base-note">
-                    평소 {item.baseQty}
-                    {item.unitKo}
-                  </span>
-                  <div className="qty-stepper">
-                    <button
-                      type="button"
-                      id={`qty-minus-${item.id}`}
-                      className="qty-btn"
-                      aria-label={`${item.categoryKo} 수량 줄이기`}
-                      onClick={() => handleStepQty(item.id, item.suggestedQty - 1)}
-                    >
-                      −
-                    </button>
-                    <span className="qty-value">
-                      {item.suggestedQty}
-                      {item.unitKo}
+      {/* Trending Snacks / Food / Celebrity Collabs */}
+      {briefing.trends.length > 0 && (
+        <section className="owner-card" aria-label="요즘 뜨는 유행 신상 소식">
+          <h2 className="owner-card-title">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Flame size={22} color="var(--owner-red)" />
+              요즘 뜨는 간식·신상 소식
+            </span>
+          </h2>
+          <p className="plan-reason">
+            최근 편의점에서 손님들이 많이 찾는 유행 상품과 방송·연예인 협업 소식입니다.
+          </p>
+          <div className="news-list">
+            {briefing.trends.slice(0, 4).map((trend, idx) => {
+              const inner = (
+                <>
+                  <span className="news-tag">{trend.tagKo}</span>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    <span className="news-title" style={{ fontWeight: 700 }}>
+                      {trend.titleKo}
                     </span>
-                    <button
-                      type="button"
-                      id={`qty-plus-${item.id}`}
-                      className="qty-btn plus"
-                      aria-label={`${item.categoryKo} 수량 늘리기`}
-                      onClick={() => handleStepQty(item.id, item.suggestedQty + 1)}
-                    >
-                      +
-                    </button>
+                    <span style={{ fontSize: 15, color: "var(--owner-ink-muted)", wordBreak: "keep-all" }}>
+                      {trend.summaryKo}
+                    </span>
                   </div>
+                </>
+              );
+
+              return trend.link ? (
+                <a
+                  key={`${trend.titleKo}-${idx}`}
+                  href={trend.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="news-item"
+                >
+                  {inner}
+                </a>
+              ) : (
+                <div key={`${trend.titleKo}-${idx}`} className="news-item">
+                  {inner}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Interactive Korean Ordering Copilot */}
-      <section className="owner-card" aria-label="말로 편하게 조정하기">
+      <section className="owner-card" aria-label="말로 편하게 물어보기">
         <h2 className="owner-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <MessageCircle size={22} color="var(--owner-green)" />
-            말로 편하게 조정하기
+            말로 편하게 물어보기
           </span>
         </h2>
         <p className="plan-reason">
-          남은 재고나 폐기, 근처 학교·광장 행사를 말씀해 주시면 위 발주표를 바로 고쳐 드립니다.
+          오늘 날씨에 맞는 발주 조언이나 유행 신상, 동네 학교·광장 행사 이야기를 편하게 물어보시거나 남겨 주세요.
         </p>
 
         <div className="copilot-chips">
@@ -476,22 +484,17 @@ export function TodayBriefingClient() {
             {messages.map((msg) => (
               <div key={msg.id} className={`chat-bubble ${msg.role}`}>
                 <div>{msg.content}</div>
-                {msg.plan_mutations && msg.plan_mutations.length > 0 && (
-                  <div className="chat-mutation-list">
-                    {msg.plan_mutations.map((m, idx) => (
-                      <span key={`${m.itemId}-${idx}`} className="chat-mutation-pill">
-                        {m.categoryKo} {m.draftQty}개 → {m.currentQty}개
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
             ))}
             <div ref={chatEndRef} />
           </div>
         )}
 
-        {voiceNotice && <p className="plan-reason" style={{ color: "var(--owner-red)" }}>{voiceNotice}</p>}
+        {voiceNotice && (
+          <p className="plan-reason" style={{ color: "var(--owner-red)" }}>
+            {voiceNotice}
+          </p>
+        )}
 
         <form
           className="chat-input-row"
@@ -513,7 +516,7 @@ export function TodayBriefingClient() {
             id="owner-chat-input"
             type="text"
             className="chat-input"
-            placeholder="예: 어제 김밥 3개 남았어, 줄여줘"
+            placeholder="예: 오늘 간식 뭐 더 챙기면 좋을까?"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
             disabled={sendingChat}
@@ -529,7 +532,7 @@ export function TodayBriefingClient() {
         </form>
       </section>
 
-      {/* Finalize Plan CTA */}
+      {/* Confirm Morning Briefing CTA */}
       <button
         type="button"
         id="owner-finalize-btn"
@@ -540,8 +543,8 @@ export function TodayBriefingClient() {
         <CheckCircle2 size={24} />
         <span>
           {briefing.status === "finalized" || briefing.status === "evaluated"
-            ? "수정한 발주 계획 다시 확정하기"
-            : "오늘 발주 계획 확정하기"}
+            ? "오늘 발주 확인 다시 저장하기"
+            : "오늘 발주 확인 완료"}
         </span>
       </button>
 
@@ -577,7 +580,7 @@ export function TodayBriefingClient() {
         <textarea
           id="owner-eval-memo"
           className="memo-textarea"
-          placeholder="예: 호빵이 오후에 다 팔렸어, 도시락은 2개 남아서 조금 줄이면 좋겠어"
+          placeholder="예: 호빵이 오후에 다 팔렸어, 도시락은 좀 남아서 다음엔 덜 시켜야겠어"
           value={memo}
           onChange={(e) => setMemo(e.target.value)}
         />

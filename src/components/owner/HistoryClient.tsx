@@ -91,7 +91,6 @@ export function HistoryClient() {
         briefings.map((b) => {
           const isOpen = expandedDate === b.briefing_date;
           const todayWeather = b.weather.days[0];
-          const planToShow = b.final_plan ?? b.current_plan;
           const draft = evalDrafts[b.briefing_date] ?? {
             rating: b.rating ?? 0,
             memo: b.evaluation_memo ?? "",
@@ -165,27 +164,46 @@ export function HistoryClient() {
               {isOpen && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 6 }}>
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <h3 style={{ fontSize: 17, fontWeight: 700 }}>확정된 발주 수량</h3>
-                    {planToShow.map((item) => (
-                      <div
-                        key={item.id}
+                    <h3 style={{ fontSize: 17, fontWeight: 700 }}>그날의 발주 안내</h3>
+                    <p
+                      style={{
+                        fontSize: 16,
+                        lineHeight: 1.6,
+                        color: "var(--owner-ink)",
+                        background: "var(--owner-surface-soft)",
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        wordBreak: "keep-all",
+                      }}
+                    >
+                      {b.summary_ko}
+                    </p>
+                    {b.recommendations_ko.length > 0 && (
+                      <ul
                         style={{
+                          listStyle: "none",
                           display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          padding: "8px 12px",
-                          background: "var(--owner-surface-soft)",
-                          borderRadius: 10,
-                          fontSize: 16,
+                          flexDirection: "column",
+                          gap: 6,
+                          padding: 0,
                         }}
                       >
-                        <span style={{ fontWeight: 700 }}>{item.categoryKo}</span>
-                        <span>
-                          {item.suggestedQty}
-                          {item.unitKo} ({item.directionKo})
-                        </span>
-                      </div>
-                    ))}
+                        {b.recommendations_ko.map((rec, idx) => (
+                          <li
+                            key={idx}
+                            style={{
+                              padding: "8px 12px",
+                              background: "var(--owner-surface-soft)",
+                              borderRadius: 10,
+                              fontSize: 15,
+                              wordBreak: "keep-all",
+                            }}
+                          >
+                            • {rec}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
 
                   {!b.rating && (

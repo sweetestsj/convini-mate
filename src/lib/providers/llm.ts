@@ -1,4 +1,10 @@
-import type { ContextMemory, LocalNewsItem, OrderPlanItem, WeatherBundle } from "../types";
+import type {
+  ContextMemory,
+  LocalNewsItem,
+  OrderPlanItem,
+  TrendingItem,
+  WeatherBundle,
+} from "../types";
 
 export type ActiveLlmProviderName = "gemini" | "openai" | "deterministic";
 
@@ -33,6 +39,7 @@ export interface LlmPlanAdjustment {
 
 export interface LlmBriefingResult {
   summaryKo: string;
+  recommendationsKo: string[];
   planAdjustments: LlmPlanAdjustment[];
   provider: "gemini" | "openai";
 }
@@ -266,13 +273,14 @@ async function callActiveLlmJson(
 }
 
 /**
- * Generate BOTH the pure-Korean morning briefing summary AND per-category
- * ordering recommendations (suggestedQty + reasonKo) using the active LLM.
+ * Generate the pure-Korean morning briefing summary, free-text ordering
+ * recommendations (recommendationsKo), and optional structured plan deltas.
  */
 export async function generateBriefingPlanAndSummaryWithLlm(input: {
   briefingDate: string;
   weather: WeatherBundle;
   news: LocalNewsItem[];
+  trends?: TrendingItem[];
   baselinePlan: OrderPlanItem[];
   memories: ContextMemory[];
 }): Promise<LlmBriefingOutcome> {
@@ -284,11 +292,11 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
   const systemPrompt = [
     "당신은 경기도 성남시 수정구 위례중앙광장 편의점 사장님의 아침 발주를 돕는 친절하고 실전적인 도우미입니다.",
     "호칭이 필요할 때는 '사장님'으로만 부르거나 호칭 없이 자연스럽게 작성하고, 가족 호칭은 사용하지 마세요.",
-    "중요 규칙: 모든 한국어 문장(summaryKo, reasonKo)에는 영어 알파벳(A-Z, a-z)을 단 한 글자도 쓰지 마세요. 순수한 한국어 존댓말만 사용하세요.",
-    "오늘·내일·모레 날씨, 미세먼지, 최근 동네 소식(있을 때만 언급), 그리고 사장님의 지난 매장 기억을 종합해 각 품목의 합리적인 발주 수량(suggestedQty)과 짧은 이유(reasonKo)를 제안하세요.",
+    "중요 규칙: 모든 한국어 문장(summaryKo, recommendationsKo, reasonKo)에는 영어 알파벳(A-Z, a-z)을 단 한 글자도 쓰지 마세요. 순수한 한국어 존댓말만 사용하세요.",
+    "임의의 정확한 재고 개수(예: '24개', '14개')를 지어내지 말고, 날씨(오늘·내일·모레), 미세먼지, 위례 동네 소식, 요즘 유행하는 간식·음료·연예인 협업 신상(recentTrends), 그리고 지난 매장 기억을 종합해 실질적인 발주 방향을 제안하세요.",
     "summaryKo는 3~4문장으로 따뜻하고 명확하게 작성하세요.",
-    "planAdjustments 배열에는 baselinePlan의 각 id에 대해 suggestedQty(0~200 정수)와 reasonKo(1문장)를 포함하세요.",
-    '반드시 다음 JSON 형식으로만 응답하세요: {"summaryKo":"...","planAdjustments":[{"itemId":"...","suggestedQty":20,"reasonKo":"..."}]}',
+    "recommendationsKo는 오늘 발주 시 바로 참고할 수 있는 핵심 추천 4~5개 문장 배열로 작성하세요 (예: 날씨/폐기 대비, 학원가·광장 수요, 유행 신상·간식 포인트 포함).",
+    '반드시 다음 JSON 형식으로만 응답하세요: {"summaryKo":"...","recommendationsKo":["...","..."],"planAdjustments":[{"itemId":"...","suggestedQty":20,"reasonKo":"..."}]}',
   ].join("\n");
 
   const userPrompt = JSON.stringify({
@@ -299,6 +307,11 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
       tagKo: n.impactTagKo,
       title: n.title,
       publishedAt: n.publishedAt,
+    })),
+    recentTrends: (input.trends ?? []).slice(0, 5).map((t) => ({
+      tagKo: t.tagKo,
+      titleKo: t.titleKo,
+      summaryKo: t.summaryKo,
     })),
     baselinePlan: input.baselinePlan.map((p) => ({
       id: p.id,
@@ -322,6 +335,7 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
   try {
     const parsed = JSON.parse(raw.text) as {
       summaryKo?: string;
+      recommendationsKo?: string[];
       planAdjustments?: Array<{
         itemId?: string;
         suggestedQty?: number;
@@ -338,6 +352,15 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
       return { result: null, fallbackReason: "english_letters_in_summary" };
     }
 
+    const recommendationsKo: string[] = [];
+    for (const rec of parsed.recommendationsKo ?? []) {
+      if (typeof rec !== "string") continue;
+      const cleaned = sanitizeKoreanCopy(rec);
+      if (cleaned.length >= 8 && !containsEnglishLetters(cleaned)) {
+        recommendationsKo.push(cleaned);
+      }
+    }
+
     const validIds = new Set(input.baselinePlan.map((p) => p.id));
     const planAdjustments: LlmPlanAdjustment[] = [];
 
@@ -349,7 +372,7 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
       const safeReason =
         cleanedReason && !containsEnglishLetters(cleanedReason)
           ? cleanedReason
-          : "오늘 날씨와 지난 매장 기록을 반영해 추천 수량을 잡았습니다.";
+          : "오늘 날씨와 지난 매장 기록을 반영해 추천 방향을 잡았습니다.";
       planAdjustments.push({
         itemId: adj.itemId,
         suggestedQty: clampedQty,
@@ -360,6 +383,7 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
     return {
       result: {
         summaryKo,
+        recommendationsKo: recommendationsKo.slice(0, 6),
         planAdjustments,
         provider: raw.provider,
       },
@@ -402,16 +426,18 @@ export async function planCopilotTurnWithLlm(input: {
   ownerMessage: string;
   currentPlan: OrderPlanItem[];
   weather: WeatherBundle;
+  trends?: TrendingItem[];
   memories: ContextMemory[];
 }): Promise<LlmCopilotOutput | null> {
   const status = getLlmRuntimeStatus();
   if (!status.configured) return null;
 
   const systemPrompt = [
-    "당신은 위례중앙광장 편의점 사장님의 아침 발주 수량 조정을 돕는 친절한 한국어 도우미입니다.",
+    "당신은 위례중앙광장 편의점 사장님의 아침 발주 상담을 돕는 친절한 한국어 도우미입니다.",
+    "호칭은 '사장님'만 사용하거나 호칭 없이 자연스럽게 답하고, 가족 호칭은 쓰지 마세요.",
     "replyKo와 reasonKo에는 영어 알파벳(A-Z, a-z)이나 어려운 전문 용어를 절대 쓰지 말고, 정중하고 쉬운 순수 한국어(존댓말)로만 답하세요.",
-    "사장님의 말씀(폐기, 재고 여유, 품절, 학교/광장 행사, 직접 수량 변경)에 따라 조정이 필요한 품목만 adjustments 배열에 넣으세요.",
-    "itemId는 반드시 제공된 currentPlan의 id 중 하나여야 하며, newQty는 0~200 사이 정수여야 합니다.",
+    "오늘 날씨, 미세먼지, 최근 유행 간식·신상(recentTrends), 지난 매장 기억을 참고해 실전적인 발주 조언을 해 주세요.",
+    "사장님이 특정 품목 수량을 직접 바꾸고 싶어 할 때만 adjustments 배열에 넣고, 일반 상담/질문이면 adjustments는 빈 배열 []로 두세요.",
     '반드시 JSON 형식 {"replyKo": "...", "adjustments": [{"itemId": "...", "newQty": 10, "reasonKo": "..."}]} 으로만 응답하세요.',
   ].join("\n");
 
@@ -419,6 +445,11 @@ export async function planCopilotTurnWithLlm(input: {
     ownerMessage: input.ownerMessage,
     todayWeather: input.weather.days[0],
     airQuality: input.weather.airQuality.gradeKo,
+    recentTrends: (input.trends ?? []).slice(0, 5).map((t) => ({
+      tagKo: t.tagKo,
+      titleKo: t.titleKo,
+      summaryKo: t.summaryKo,
+    })),
     currentPlan: input.currentPlan.map((p) => ({
       id: p.id,
       categoryKo: p.categoryKo,

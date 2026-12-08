@@ -9,12 +9,14 @@ import { ingestEvaluationFeedback, ingestPlanOverrideFeedback } from "./memory-i
 import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
 import { fetchWiryeLocalNews } from "./providers/news";
 import { generateBriefingPlanAndSummaryWithLlm } from "./providers/llm";
+import { fetchTrendingConviniItems } from "./providers/trends";
 import { fetchWiryeWeather } from "./providers/weather";
 import type {
   ContextMemory,
   DailyBriefing,
   LocalNewsItem,
   OrderPlanItem,
+  TrendingItem,
   WeatherBundle,
 } from "./types";
 
@@ -217,6 +219,44 @@ function buildKoreanSummary(
   return parts.join(" ");
 }
 
+function buildDeterministicRecommendationsKo(
+  weather: WeatherBundle,
+  trends: TrendingItem[],
+  plan: OrderPlanItem[]
+): string[] {
+  const recs: string[] = [];
+  const today = weather.days[0];
+  const tomorrow = weather.days[1];
+  const air = weather.airQuality;
+
+  if ((today?.precipProb ?? 0) >= 50 || (tomorrow?.precipProb ?? 0) >= 60) {
+    recs.push("비 소식이 있어 입구 우산과 따뜻한 음료 재고를 먼저 살펴 두시는 편이 좋습니다.");
+    recs.push("비 오는 날에는 도시락·샌드위치 폐기가 남기 쉬우니 신선식품은 알뜰하게 잡으세요.");
+  } else if ((today?.tempMax ?? 10) <= 7) {
+    recs.push("낮에도 쌀쌀한 날씨라 호빵·온장고 따뜻한 음료 수요가 꾸준히 이어질 전망입니다.");
+  } else if ((today?.tempMax ?? 10) >= 22) {
+    recs.push("기온이 포근해 시원한 생수·탄산음료와 간편 간식 위주로 넉넉히 준비해 보세요.");
+  }
+
+  if (air.gradeKo === "나쁨" || air.gradeKo === "매우 나쁨") {
+    recs.push(`미세먼지가 '${air.gradeKo}' 수준이라 마스크와 생수를 눈에 잘 띄게 챙겨 두세요.`);
+  }
+
+  const boosted = plan
+    .filter((p) => p.directionKo === "늘리기")
+    .map((p) => p.categoryKo)
+    .slice(0, 3);
+  if (boosted.length > 0) {
+    recs.push(`출근길과 위례중앙광장 학원가 하교 시간대에 맞춰 ${boosted.join(", ")} 품목을 여유 있게 준비해 보세요.`);
+  }
+
+  if (trends.length > 0) {
+    recs.push(`요즘 화제인 '${trends[0].titleKo.slice(0, 34)}' 관련 유행 간식·신상 재고도 함께 확인해 보세요.`);
+  }
+
+  return recs.slice(0, 5);
+}
+
 const inFlightBriefings = new Map<string, Promise<DailyBriefing>>();
 
 async function generateAndPersistBriefing(
@@ -228,15 +268,21 @@ async function generateAndPersistBriefing(
     return existing;
   }
 
-  const [weather, news] = await Promise.all([fetchWiryeWeather(), fetchWiryeLocalNews()]);
+  const [weather, news, trends] = await Promise.all([
+    fetchWiryeWeather(),
+    fetchWiryeLocalNews(),
+    fetchTrendingConviniItems(),
+  ]);
   const activeMemories = listContextMemories(true);
   const baselinePlan = buildDraftPlan(weather, news, activeMemories);
   const deterministicSummaryKo = buildKoreanSummary(weather, news, baselinePlan, activeMemories);
+  const deterministicRecsKo = buildDeterministicRecommendationsKo(weather, trends, baselinePlan);
 
   const llmOutcome = await generateBriefingPlanAndSummaryWithLlm({
     briefingDate: dateStr,
     weather,
     news,
+    trends,
     baselinePlan,
     memories: activeMemories,
   });
@@ -260,6 +306,10 @@ async function generateAndPersistBriefing(
   }
 
   const summaryKo = llmOutcome.result?.summaryKo ?? deterministicSummaryKo;
+  const recommendationsKo =
+    llmOutcome.result && llmOutcome.result.recommendationsKo.length > 0
+      ? llmOutcome.result.recommendationsKo
+      : deterministicRecsKo;
   const summaryEngine = llmOutcome.result?.provider ?? "deterministic";
   const llmFallbackReason = llmOutcome.fallbackReason;
   const planDiff = computePlanDiff(draftPlan, draftPlan);
@@ -278,14 +328,17 @@ async function generateAndPersistBriefing(
   if (latestExisting && forceRegenerate) {
     db.prepare(
       `UPDATE daily_briefings
-       SET status = 'delivered', weather_json = ?, news_json = ?, summary_ko = ?,
+       SET status = 'delivered', weather_json = ?, news_json = ?, trends_json = ?,
+           summary_ko = ?, recommendations_ko_json = ?,
            context_snapshot_json = ?, draft_plan_json = ?, current_plan_json = ?,
            final_plan_json = NULL, plan_diff_json = ?, finalized_at = NULL, updated_at = ?
        WHERE briefing_date = ?`
     ).run(
       JSON.stringify(weather),
       JSON.stringify(news),
+      JSON.stringify(trends),
       summaryKo,
+      JSON.stringify(recommendationsKo),
       JSON.stringify(contextSnapshot),
       JSON.stringify(draftPlan),
       JSON.stringify(draftPlan),
@@ -296,6 +349,7 @@ async function generateAndPersistBriefing(
     appendStateEvent(dateStr, "generated", "admin", {
       regenerated: true,
       memoriesInjected: contextSnapshot.length,
+      trendsCount: trends.length,
       summaryEngine,
       planEngine,
       ...(llmFallbackReason ? { llmFallbackReason } : {}),
@@ -304,17 +358,19 @@ async function generateAndPersistBriefing(
   } else if (!latestExisting) {
     const insertRes = db.prepare(
       `INSERT OR IGNORE INTO daily_briefings (
-        id, briefing_date, status, weather_json, news_json, summary_ko, context_snapshot_json,
-        draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
+        id, briefing_date, status, weather_json, news_json, trends_json, summary_ko, recommendations_ko_json,
+        context_snapshot_json, draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
         first_opened_at, last_opened_at, open_count, finalized_at, rating, evaluation_memo, evaluated_at,
         created_at, updated_at
-      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
+      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
     ).run(
       dateStr,
       dateStr,
       JSON.stringify(weather),
       JSON.stringify(news),
+      JSON.stringify(trends),
       summaryKo,
+      JSON.stringify(recommendationsKo),
       JSON.stringify(contextSnapshot),
       JSON.stringify(draftPlan),
       JSON.stringify(draftPlan),
@@ -327,6 +383,7 @@ async function generateAndPersistBriefing(
       appendStateEvent(dateStr, "generated", "system", {
         weatherSource: weather.source,
         newsCount: news.length,
+        trendsCount: trends.length,
         memoriesInjected: contextSnapshot.length,
         summaryEngine,
         planEngine,

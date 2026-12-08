@@ -103,6 +103,7 @@ export async function processCopilotMessage(params: {
       ownerMessage: trimmed,
       currentPlan: existing.current_plan,
       weather: existing.weather,
+      trends: existing.trends,
       memories: listContextMemories(true),
     });
 
