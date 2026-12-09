@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Keep dynamic SQLite reads & live briefings fresh without static caching surprises
+  // Produce a minimal standalone server bundle for fast Docker builds & startups
+  output: "standalone",
 };
 
 export default nextConfig;
