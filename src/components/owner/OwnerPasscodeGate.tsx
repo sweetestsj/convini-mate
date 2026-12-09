@@ -1,0 +1,162 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Lock } from "lucide-react";
+
+interface OwnerPasscodeGateProps {
+  children: React.ReactNode;
+}
+
+export function OwnerPasscodeGate({ children }: OwnerPasscodeGateProps) {
+  const [checked, setChecked] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [passcode, setPasscode] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorKo, setErrorKo] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function check() {
+      try {
+        const res = await fetch("/api/owner/auth", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { enabled: boolean; authenticated: boolean };
+        if (!active) return;
+        setUnlocked(!data.enabled || data.authenticated);
+      } finally {
+        if (active) setChecked(true);
+      }
+    }
+    void check();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = passcode.trim();
+    if (!cleaned || submitting) return;
+
+    setSubmitting(true);
+    setErrorKo(null);
+    try {
+      const res = await fetch("/api/owner/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passcode: cleaned }),
+      });
+      if (res.ok) {
+        setUnlocked(true);
+        setPasscode("");
+      } else {
+        setErrorKo("비밀번호가 맞지 않습니다. 다시 입력해 주세요.");
+      }
+    } catch {
+      setErrorKo("연결에 잠시 문제가 생겼습니다. 다시 눌러 주세요.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (!checked) {
+    return (
+      <div className="owner-shell">
+        <div className="owner-container" style={{ paddingTop: 64 }}>
+          <div className="owner-card">
+            <p className="owner-summary-text" style={{ textAlign: "center" }}>
+              화면을 열고 있습니다...
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!unlocked) {
+    return (
+      <div className="owner-shell">
+        <div className="owner-container" style={{ paddingTop: 56 }}>
+          <section className="owner-card" aria-label="비밀번호 입력">
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+              <div
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  background: "var(--owner-green-soft)",
+                  color: "var(--owner-green)",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                <Lock size={28} />
+              </div>
+              <span className="owner-store-name">위례중앙광장 편의점</span>
+              <h1 className="owner-date-title" style={{ textAlign: "center" }}>
+                오늘의 발주 안내
+              </h1>
+              <p className="plan-reason" style={{ textAlign: "center" }}>
+                가족 전용 화면입니다. 비밀번호를 입력해 주세요.
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSubmit(e)}
+              style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 6 }}
+            >
+              <input
+                id="owner-passcode-input"
+                type="password"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="비밀번호 입력"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                disabled={submitting}
+                style={{
+                  width: "100%",
+                  minHeight: 58,
+                  fontSize: 24,
+                  fontWeight: 700,
+                  letterSpacing: "0.25em",
+                  textAlign: "center",
+                  borderRadius: 14,
+                  border: "1.5px solid var(--owner-border)",
+                  background: "#ffffff",
+                  color: "var(--owner-ink)",
+                  padding: "12px 16px",
+                }}
+              />
+
+              {errorKo && (
+                <p
+                  role="alert"
+                  style={{
+                    color: "var(--owner-red)",
+                    fontSize: 16,
+                    fontWeight: 700,
+                    textAlign: "center",
+                  }}
+                >
+                  {errorKo}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                id="owner-passcode-submit"
+                className="owner-primary-btn"
+                disabled={submitting || !passcode.trim()}
+              >
+                <span>{submitting ? "확인 중..." : "들어가기"}</span>
+              </button>
+            </form>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  return <>{children}</>;
+}

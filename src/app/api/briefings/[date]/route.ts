@@ -9,11 +9,15 @@ import {
   listCopilotMessages,
   listStateEvents,
 } from "@/lib/db";
+import { requireOwnerOrAdminAuth } from "@/lib/owner-auth";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ date: string }> }
 ) {
+  const unauthorized = requireOwnerOrAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const { date } = await context.params;
     const briefing = getBriefingByDate(date);
@@ -33,6 +37,9 @@ export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ date: string }> }
 ) {
+  const unauthorized = requireOwnerOrAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const { date } = await context.params;
     const body = (await request.json()) as {

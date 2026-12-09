@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { evaluateBriefing } from "@/lib/briefing-engine";
+import { requireOwnerOrAdminAuth } from "@/lib/owner-auth";
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ date: string }> }
 ) {
+  const unauthorized = requireOwnerOrAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const { date } = await context.params;
     const body = (await request.json()) as {

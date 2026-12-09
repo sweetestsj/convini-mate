@@ -1,9 +1,13 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { ensureDailyBriefing } from "@/lib/briefing-engine";
 import { getKstDateString } from "@/lib/date";
 import { listBriefings } from "@/lib/db";
+import { requireOwnerOrAdminAuth } from "@/lib/owner-auth";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const unauthorized = requireOwnerOrAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     await ensureDailyBriefing(getKstDateString(0), false);
     const briefings = listBriefings(30);

@@ -2,8 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { ensureDailyBriefing, markBriefingOpened } from "@/lib/briefing-engine";
 import { getKstDateString } from "@/lib/date";
 import { listCopilotMessages } from "@/lib/db";
+import { requireOwnerOrAdminAuth } from "@/lib/owner-auth";
 
 export async function GET(request: NextRequest) {
+  const unauthorized = requireOwnerOrAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const today = getKstDateString(0);
     let briefing = await ensureDailyBriefing(today, false);
@@ -21,7 +25,10 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST() {
+export async function POST(request: NextRequest) {
+  const unauthorized = requireOwnerOrAdminAuth(request);
+  if (unauthorized) return unauthorized;
+
   try {
     const today = getKstDateString(0);
     const briefing = await ensureDailyBriefing(today, true);
