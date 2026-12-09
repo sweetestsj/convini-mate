@@ -40,3 +40,14 @@ Default port is **`5871`** (4-digit hash of `convini-mate`: `3000 + (parseInt(sh
 - Owner app (pure Korean): `http://localhost:5871/`
 - Owner history (pure Korean): `http://localhost:5871/history`
 - Operator console (English): `http://localhost:5871/admin`
+
+## Always-On Deployment (Docker Compose)
+
+```bash
+docker compose up -d --build
+```
+
+- Persists SQLite data in `./data/convini-mate.db`, loads `.env` automatically, and auto-restarts on crash/reboot.
+- View logs: `docker compose logs -f`
+- Stop: `docker compose down`
+
