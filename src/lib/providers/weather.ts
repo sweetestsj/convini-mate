@@ -2,10 +2,10 @@ import { getKstDateString, nowIso } from "../date";
 import type { AirQualityInfo, DailyWeatherDay, WeatherBundle } from "../types";
 
 export const WIRYE_PLAZA_COORDS = {
-  lat: 37.4728,
-  lon: 127.1436,
-  locationKo: "위례중앙광장 일대",
-  locationEn: "Wirye Central Plaza, Sujeong-gu, Seongnam",
+  lat: 37.4814,
+  lon: 127.1493,
+  locationKo: "위례 지웰푸르지오 일대",
+  locationEn: "Wirye Gwell Prugio, Hakam-dong, Hanam-si",
 };
 
 export interface WeatherProvider {

@@ -92,7 +92,7 @@ export function OwnerPasscodeGate({ children }: OwnerPasscodeGateProps) {
               >
                 <Lock size={28} />
               </div>
-              <span className="owner-store-name">위례중앙광장 편의점</span>
+              <span className="owner-store-name">위례지웰 편의점</span>
               <h1 className="owner-date-title" style={{ textAlign: "center" }}>
                 오늘의 발주 안내
               </h1>

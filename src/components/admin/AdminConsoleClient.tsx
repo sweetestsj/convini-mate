@@ -424,7 +424,7 @@ export function AdminConsoleClient() {
                 convini-mate · Operator Sign-In
               </h1>
               <p style={{ fontSize: 13, color: "#64748b", margin: "2px 0 0" }}>
-                GS25 wirye-central-plaza · Protected Admin Console
+                GS25 위례지웰점 (wirye-gwell) · Protected Admin Console
               </p>
             </div>
           </div>
@@ -499,7 +499,7 @@ export function AdminConsoleClient() {
       <header className="admin-topbar">
         <div className="admin-brand">
           <h1>convini-mate · Operator Console</h1>
-          <span className="admin-store-tag">GS25 wirye-central-plaza</span>
+          <span className="admin-store-tag">GS25 위례지웰점 (wirye-gwell)</span>
           {runtimeStatus && (
             <span className="admin-store-tag">
               LLM:{" "}

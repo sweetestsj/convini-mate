@@ -166,8 +166,8 @@ export function ingestChatCorrection(params: {
     const mem = upsertContextMemory({
       category: "local_event",
       product_category: catKo,
-      rule_ko: `위례광장·인근 학교 일정 반영: ${trimmed.slice(0, 56)}`,
-      rule_en: `Local Wirye school/plaza event noted in copilot chat (${briefingDate}): "${trimmed.slice(0, 60)}"`,
+      rule_ko: `위례 지웰·주변 학교·도서관 일정 반영: ${trimmed.slice(0, 52)}`,
+      rule_en: `Local Hanam Wirye / Gwell school or library event noted in copilot chat (${briefingDate}): "${trimmed.slice(0, 60)}"`,
       adjustment_hint: "+20%",
       source_type: "chat_correction",
       source_date: briefingDate,

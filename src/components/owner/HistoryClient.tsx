@@ -74,7 +74,7 @@ export function HistoryClient() {
   return (
     <div className="owner-container">
       <header className="owner-header">
-        <span className="owner-store-name">위례중앙광장 편의점</span>
+        <span className="owner-store-name">위례지웰 편의점</span>
         <h1 className="owner-date-title">지난 발주 기록</h1>
         <p className="owner-cutoff-note">
           날짜별 발주 수량과 하루 평가를 다시 보거나 아직 못 남긴 평가를 적을 수 있습니다.

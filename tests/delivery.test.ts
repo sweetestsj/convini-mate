@@ -102,7 +102,7 @@ describe("providers/delivery", () => {
     const briefing = makeSampleBriefing();
     const message = buildPureKoreanPushMessage(briefing, "https://convini-mate.example.com");
 
-    assert.ok(message.includes("[위례중앙광장 편의점]"));
+    assert.ok(message.includes("[위례지웰 편의점]"));
     assert.ok(message.includes("우산·우비"));
     assert.ok(message.includes("따뜻한 음료·호빵"));
     assert.ok(message.includes("오전 10시 발주 마감"));

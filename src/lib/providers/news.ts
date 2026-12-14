@@ -112,9 +112,9 @@ export class GoogleNewsRssProvider implements LocalNewsProvider {
   name = "google-news-rss";
 
   async fetchLocalNews(): Promise<LocalNewsItem[]> {
-    // Prefer very recent news from the past 7 days around Wirye Plaza / Sujeong-gu
+    // Prefer very recent news from the past 7 days around Hanam Wirye / Hakam-dong / Wirye Gwell
     const fresh7d = await fetchRssQuery(
-      "(위례광장 OR 위례중앙광장 OR 위례신도시 OR 위례동) when:7d"
+      "(하남 위례 OR 위례 학암동 OR 위례도서관 OR 스타필드시티 위례 OR 위례신도시) when:7d"
     );
     if (fresh7d.length >= 2) {
       return fresh7d;
@@ -122,7 +122,7 @@ export class GoogleNewsRssProvider implements LocalNewsProvider {
 
     // Expand to 14 days if 7-day window was sparse; never return stale or fake placeholder headlines
     const fresh14d = await fetchRssQuery(
-      "(위례광장 OR 위례중앙광장 OR 위례신도시 OR 성남 수정구 위례) when:14d"
+      "(하남시 위례동 OR 학암동 OR 위례 지웰 OR 위례신도시) when:14d"
     );
     return fresh14d.length > 0 ? fresh14d : fresh7d;
   }

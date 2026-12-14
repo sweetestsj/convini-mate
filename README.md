@@ -1,13 +1,13 @@
 # convini-mate
 
-Mobile-first daily ordering briefing & interactive copilot for **GS25 위례중앙광장점** (경기도 성남시 수정구 위례광장동 위례중앙광장 일대).
+Mobile-first daily ordering briefing & interactive copilot for **GS25 위례지웰점** (경기도 하남시 위례대로 220-1, 학암동 654 위례 지웰푸르지오).
 
 ## Language & Access Separation
 
 | Route | Audience | Language | Purpose |
 | :--- | :--- | :--- | :--- |
-| `/` | Store Owner (장인어른) | **100% Pure Korean ONLY** | Morning briefing, Wirye weather/fine dust/news, interactive ordering plan, text/voice Korean copilot, and 5-point end-of-day evaluation |
-| `/history` | Store Owner (장인어른) | **100% Pure Korean ONLY** | Past daily plans, ratings, memos, and pending end-of-day evaluations |
+| `/` | Store Owner (장인어른) | **100% Pure Korean ONLY** | Morning briefing, Wirye Gwell weather/fine dust/news, live snack/collab trends, interactive Korean copilot, and 5-point end-of-day evaluation |
+| `/history` | Store Owner (장인어른) | **100% Pure Korean ONLY** | Past daily briefings, ratings, memos, and pending end-of-day evaluations |
 | `/admin` | Operator (Me) | **English UI** (with Korean content inspection) | History audit log, read/unread tracking, Draft-vs-Final diffs, append-only state events, Context Database manager, JSONL export, and offline Agent Swarm evaluator |
 
 The owner navigation (`/` and `/history`) has **no link to `/admin`** and contains **zero English text**.
@@ -17,8 +17,8 @@ The owner navigation (`/` and `/history`) has **no link to `/admin`** and contai
 - **Framework**: Next.js 16 (App Router, TypeScript)
 - **Persistence**: Local SQLite (`./data/convini-mate.db`) via Node 22 built-in `node:sqlite` (WAL mode, zero native C++ build step)
 - **Modular Zero-Key Data Providers (`src/lib/providers/`)**:
-  - `weather.ts`: Open-Meteo 3-day forecast (today/tomorrow/day-after) + Open-Meteo Air Quality (PM10/PM2.5, Korean grade). Ready to swap/augment with 기상청 (KMA).
-  - `news.ts`: Google News RSS for 위례광장 / 위례중앙광장 / 위례신도시 / 성남 수정구. Ready to plug in Naver/KakaoTalk later.
+  - `weather.ts`: Open-Meteo 3-day forecast (today/tomorrow/day-after) + Open-Meteo Air Quality (PM10/PM2.5, Korean grade) for 위례 지웰푸르지오 (`37.4814, 127.1493`). Ready to swap/augment with 기상청 (KMA).
+  - `news.ts`: Fresh 7d/14d Google News RSS for 하남 위례 / 학암동 / 위례도서관 / 스타필드시티 위례. Ready to plug in Naver/KakaoTalk later.
 - **Closed-Loop Context Database (`src/lib/memory-ingestor.ts`)**:
   - Automatically ingests end-of-day 5-point ratings, free-text memos, Korean copilot chat corrections, and significant Draft-vs-Final plan overrides into `context_memories`.
   - Active memories are automatically injected into every subsequent daily briefing and logged in `context_snapshot_json` for attribution.

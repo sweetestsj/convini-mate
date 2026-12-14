@@ -158,21 +158,61 @@ function initSchema(db: DatabaseSync) {
   }
 }
 
+function migrateStoreLocationToWiryeGwell(db: DatabaseSync) {
+  const oldStore = db
+    .prepare("SELECT id FROM store_profile WHERE id = 'wirye-central-plaza'")
+    .get();
+  if (!oldStore) return;
+
+  const ts = nowIso();
+  db.prepare(
+    `UPDATE store_profile
+     SET id = 'wirye-gwell',
+         store_name_ko = '위례지웰 편의점',
+         store_name_en = 'GS25 Wirye Gwell',
+         address_ko = '경기도 하남시 위례대로 220-1 (학암동 654, 위례 지웰푸르지오)',
+         lat = 37.4814,
+         lon = 127.1493,
+         updated_at = ?
+     WHERE id = 'wirye-central-plaza'`
+  ).run(ts);
+
+  // Refresh old seeded location memories while preserving all owner-learned memories
+  db.prepare(
+    `UPDATE context_memories
+     SET rule_ko = '위례 지웰푸르지오 784세대 입주민과 도보 3분 위례도서관 이용객이 많아 오후 간식·삼각김밥·커피 수요가 꾸준합니다.',
+         rule_en = '784-unit Wirye Gwell Prugio residents and nearby Wirye Library visitors (3 min walk) drive steady afternoon snack, kimbap, and coffee demand.',
+         updated_at = ?
+     WHERE source_type = 'seed' AND rule_ko LIKE '%위례중앙광장 학원가%'`
+  ).run(ts);
+
+  db.prepare(
+    `UPDATE context_memories
+     SET rule_ko = '주말 휴먼링 산책객과 인근 스타필드시티 위례·도서관 방문객이 몰리는 날에는 생수와 간편 음료가 빨리 소진됩니다.',
+         rule_en = 'Weekend Human Ring walkers and nearby Starfield City Wirye / library visitors rapidly deplete bottled water and RTD drinks.',
+         updated_at = ?
+     WHERE source_type = 'seed' AND rule_ko LIKE '%위례중앙광장 주말 행사%'`
+  ).run(ts);
+}
+
 function seedInitialDataIfEmpty(db: DatabaseSync) {
   const countRow = db.prepare("SELECT COUNT(*) as cnt FROM store_profile").get() as { cnt: number };
-  if (countRow.cnt > 0) return;
+  if (countRow.cnt > 0) {
+    migrateStoreLocationToWiryeGwell(db);
+    return;
+  }
 
   const ts = nowIso();
   db.prepare(
     `INSERT INTO store_profile (id, store_name_ko, store_name_en, address_ko, lat, lon, cutoff_time_ko, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
-    "wirye-central-plaza",
-    "위례중앙광장 편의점",
-    "GS25 Wirye Central Plaza",
-    "경기도 성남시 수정구 위례광장동 위례중앙광장 일대",
-    37.4728,
-    127.1436,
+    "wirye-gwell",
+    "위례지웰 편의점",
+    "GS25 Wirye Gwell",
+    "경기도 하남시 위례대로 220-1 (학암동 654, 위례 지웰푸르지오)",
+    37.4814,
+    127.1493,
     "오전 10시",
     ts
   );
@@ -192,8 +232,8 @@ function seedInitialDataIfEmpty(db: DatabaseSync) {
     {
       category: "store_fact",
       product_category: "간식·과자",
-      rule_ko: "위례중앙광장 학원가 하교 시간(오후 3~6시)에 삼각김밥과 간식 수요가 크게 늘어납니다.",
-      rule_en: "After-school academy rush (3-6 PM) around Wirye Central Plaza drives strong demand for triangle kimbap and snacks.",
+      rule_ko: "위례 지웰푸르지오 784세대 입주민과 도보 3분 위례도서관 이용객이 많아 오후 간식·삼각김밥·커피 수요가 꾸준합니다.",
+      rule_en: "784-unit Wirye Gwell Prugio residents and nearby Wirye Library visitors (3 min walk) drive steady afternoon snack, kimbap, and coffee demand.",
       adjustment_hint: "+15%",
       source_type: "seed",
       source_date: getKstDateString(-14),
@@ -225,8 +265,8 @@ function seedInitialDataIfEmpty(db: DatabaseSync) {
     {
       category: "local_event",
       product_category: "시원한 음료·생수",
-      rule_ko: "위례중앙광장 주말 행사나 장터가 열리는 날에는 생수와 간편 음료가 빨리 소진됩니다.",
-      rule_en: "Weekend plaza markets or community events at Wirye Central Plaza rapidly deplete bottled water and RTD drinks.",
+      rule_ko: "주말 휴먼링 산책객과 인근 스타필드시티 위례·도서관 방문객이 몰리는 날에는 생수와 간편 음료가 빨리 소진됩니다.",
+      rule_en: "Weekend Human Ring walkers and nearby Starfield City Wirye / library visitors rapidly deplete bottled water and RTD drinks.",
       adjustment_hint: "+25%",
       source_type: "seed",
       source_date: getKstDateString(-7),
@@ -236,8 +276,8 @@ function seedInitialDataIfEmpty(db: DatabaseSync) {
     {
       category: "owner_correction",
       product_category: "김밥·삼각김밥",
-      rule_ko: "평일 아침 출근길 손님은 참치마요·전주비빔 삼각김밥을 가장 먼저 찾습니다.",
-      rule_en: "Weekday morning commuters prioritize tuna-mayo and Jeonju bibim triangle kimbap first.",
+      rule_ko: "위례대로 평일 아침 출근길 손님은 참치마요·전주비빔 삼각김밥을 가장 먼저 찾습니다.",
+      rule_en: "Weekday morning commuters along Wirye-daero prioritize tuna-mayo and Jeonju bibim triangle kimbap first.",
       adjustment_hint: "+10%",
       source_type: "chat_correction",
       source_date: getKstDateString(-2),
@@ -369,8 +409,8 @@ function seedHistoricalDay(
   const evaluatedAt = cfg.rating ? new Date(baseTime.getTime() + 6 * 3600 * 1000).toISOString() : null;
 
   const weather: WeatherBundle = {
-    locationKo: "위례중앙광장 일대",
-    locationEn: "Wirye Central Plaza, Sujeong-gu, Seongnam",
+    locationKo: "위례 지웰푸르지오 일대",
+    locationEn: "Wirye Gwell Prugio, Hakam-dong, Hanam-si",
     fetchedAt: createdAt,
     source: "open-meteo",
     days: [
@@ -419,10 +459,10 @@ function seedHistoricalDay(
 
   const news: LocalNewsItem[] = [
     {
-      title: "위례중앙광장 주변 상권 평일 오후 유동인구 증가",
-      link: "https://news.google.com/search?q=%EC%9C%84%EB%A1%80%EC%A4%91%EC%95%99%EA%B4%91%EC%9E%A5&hl=ko&gl=KR",
+      title: "하남 위례도서관 주말 독서 프로그램 및 학암동 주변 유동인구 증가",
+      link: "https://news.google.com/search?q=%ED%95%98%EB%82%A8+%EC%9C%84%EB%A1%80&hl=ko&gl=KR",
       publishedAt: createdAt,
-      sourceName: "성남 지역소식",
+      sourceName: "하남 지역소식",
       impactTagKo: "동네소식",
       impactTagEn: "local",
     },

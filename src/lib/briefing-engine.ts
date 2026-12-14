@@ -181,7 +181,7 @@ function buildKoreanSummary(
 
   if (today) {
     parts.push(
-      `오늘 위례중앙광장 날씨는 ${today.conditionKo}이며 기온은 최저 ${today.tempMin}도, 최고 ${today.tempMax}도입니다.`
+      `오늘 위례 지웰푸르지오 일대 날씨는 ${today.conditionKo}이며 기온은 최저 ${today.tempMin}도, 최고 ${today.tempMax}도입니다.`
     );
   }
 
@@ -235,7 +235,7 @@ function buildDeterministicRecommendationsKo(
   } else if ((today?.tempMax ?? 10) <= 7) {
     recs.push("낮에도 쌀쌀한 날씨라 호빵·온장고 따뜻한 음료 수요가 꾸준히 이어질 전망입니다.");
   } else if ((today?.tempMax ?? 10) >= 22) {
-    recs.push("기온이 포근해 시원한 생수·탄산음료와 간편 간식 위주로 넉넉히 준비해 보세요.");
+    recs.push("기온이 포근해 휴먼링 산책객과 위례도서관 방문객을 위한 시원한 생수·음료를 넉넉히 준비해 보세요.");
   }
 
   if (air.gradeKo === "나쁨" || air.gradeKo === "매우 나쁨") {
@@ -247,7 +247,7 @@ function buildDeterministicRecommendationsKo(
     .map((p) => p.categoryKo)
     .slice(0, 3);
   if (boosted.length > 0) {
-    recs.push(`출근길과 위례중앙광장 학원가 하교 시간대에 맞춰 ${boosted.join(", ")} 품목을 여유 있게 준비해 보세요.`);
+    recs.push(`지웰푸르지오 입주민 출퇴근과 위례도서관·오후 간식 시간대에 맞춰 ${boosted.join(", ")} 품목을 여유 있게 준비해 보세요.`);
   }
 
   if (trends.length > 0) {

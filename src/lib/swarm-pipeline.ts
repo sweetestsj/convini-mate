@@ -27,8 +27,8 @@ export function buildCanonicalEpisodes(limit = 60): CanonicalEpisode[] {
 
     return {
       schema_version: "1.0.0",
-      episode_id: `wirye-central-plaza:${b.briefing_date}`,
-      store_id: "wirye-central-plaza",
+      episode_id: `wirye-gwell:${b.briefing_date}`,
+      store_id: "wirye-gwell",
       briefing_date: b.briefing_date,
       lifecycle: {
         status: b.status,
