@@ -21,6 +21,21 @@ export function formatKoreanDate(dateStr: string): string {
   return `${m}월 ${d}일 (${wd})`;
 }
 
+export function formatRelativeKoreanEventDate(baseDateStr: string, eventDateStr: string): string {
+  const [by, bm, bd] = baseDateStr.split("-").map(Number);
+  const [ey, em, ed] = eventDateStr.split("-").map(Number);
+  if (!by || !bm || !bd || !ey || !em || !ed) return eventDateStr;
+  const diffDays = Math.round(
+    (Date.UTC(ey, em - 1, ed) - Date.UTC(by, bm - 1, bd)) / 86_400_000
+  );
+  const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
+  const wd = weekdays[new Date(Date.UTC(ey, em - 1, ed)).getUTCDay()];
+  if (diffDays === 0) return `오늘 (${wd})`;
+  if (diffDays === 1) return `내일 (${wd})`;
+  if (diffDays === 2) return `모레 (${wd})`;
+  return `${em}월 ${ed}일 (${wd})`;
+}
+
 export function formatKoreanTime(isoStr: string | null): string {
   if (!isoStr) return "";
   const dt = new Date(isoStr);

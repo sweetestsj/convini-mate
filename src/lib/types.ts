@@ -153,6 +153,34 @@ export interface DeliveryReceipt {
   error?: string;
 }
 
+export type LocalEventCategoryKo =
+  | "학교"
+  | "도서관"
+  | "스타필드"
+  | "공원·하남시"
+  | "동네행사";
+
+export type LocalEventSourceType =
+  | "neis"
+  | "library_rule"
+  | "gemini_search"
+  | "owner_chat"
+  | "admin";
+
+export interface LocalEventItem {
+  id?: number;
+  event_date: string; // YYYY-MM-DD
+  end_date?: string | null; // YYYY-MM-DD
+  category_ko: LocalEventCategoryKo;
+  place_ko: string;
+  title_ko: string;
+  summary_ko: string;
+  priority: 1 | 2 | 3; // 1 = Tier 1 (doorstep/core), 2 = Tier 2, 3 = Tier 3
+  source_type: LocalEventSourceType;
+  link?: string | null;
+  created_at?: string;
+}
+
 export interface TrendingItem {
   titleKo: string;
   summaryKo: string;
@@ -170,6 +198,7 @@ export interface DailyBriefing {
   weather: WeatherBundle;
   news: LocalNewsItem[];
   trends: TrendingItem[];
+  local_events: LocalEventItem[];
   summary_ko: string;
   recommendations_ko: string[];
   context_snapshot: Array<{
@@ -217,6 +246,7 @@ export interface CanonicalEpisode {
     weather: WeatherBundle;
     local_news: LocalNewsItem[];
     trends: TrendingItem[];
+    local_events: LocalEventItem[];
   };
   injected_context: DailyBriefing["context_snapshot"];
   draft_plan: OrderPlanItem[];

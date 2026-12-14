@@ -45,6 +45,7 @@ export function buildCanonicalEpisodes(limit = 60): CanonicalEpisode[] {
         weather: b.weather,
         local_news: b.news,
         trends: b.trends,
+        local_events: b.local_events,
       },
       injected_context: b.context_snapshot,
       draft_plan: b.draft_plan,
