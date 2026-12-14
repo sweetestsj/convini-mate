@@ -10,6 +10,9 @@ import type {
   DailyBriefing,
   DeliveryChannel,
   DeliveryStatus,
+  LocalEventCategoryKo,
+  LocalEventItem,
+  LocalEventSourceType,
   LocalNewsItem,
   MemoryCategory,
   MemorySourceType,
@@ -136,6 +139,23 @@ function initSchema(db: DatabaseSync) {
       report_json TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS local_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_date TEXT NOT NULL,
+      end_date TEXT,
+      category_ko TEXT NOT NULL,
+      place_ko TEXT NOT NULL,
+      title_ko TEXT NOT NULL,
+      summary_ko TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 2,
+      source_type TEXT NOT NULL,
+      link TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(event_date, place_ko, title_ko)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_local_events_date ON local_events (event_date, priority, id);
   `);
 
   // Idempotent migration for existing databases
@@ -155,6 +175,9 @@ function initSchema(db: DatabaseSync) {
   }
   if (!colNames.has("recommendations_ko_json")) {
     db.exec("ALTER TABLE daily_briefings ADD COLUMN recommendations_ko_json TEXT;");
+  }
+  if (!colNames.has("local_events_json")) {
+    db.exec("ALTER TABLE daily_briefings ADD COLUMN local_events_json TEXT;");
   }
 }
 
@@ -669,6 +692,7 @@ interface BriefingRow {
   weather_json: string;
   news_json: string;
   trends_json?: string | null;
+  local_events_json?: string | null;
   summary_ko: string;
   recommendations_ko_json?: string | null;
   context_snapshot_json: string;
@@ -698,6 +722,7 @@ function mapBriefingRow(row: BriefingRow): DailyBriefing {
     weather: JSON.parse(row.weather_json),
     news: JSON.parse(row.news_json),
     trends: row.trends_json ? JSON.parse(row.trends_json) : [],
+    local_events: row.local_events_json ? JSON.parse(row.local_events_json) : [],
     summary_ko: row.summary_ko,
     recommendations_ko: row.recommendations_ko_json
       ? JSON.parse(row.recommendations_ko_json)
@@ -999,3 +1024,103 @@ export function saveSwarmRun(report: Omit<SwarmRunReport, "id" | "created_at">):
     created_at: ts,
   };
 }
+
+// ---------- Local Events Helpers ----------
+
+interface LocalEventRow {
+  id: number;
+  event_date: string;
+  end_date: string | null;
+  category_ko: LocalEventCategoryKo;
+  place_ko: string;
+  title_ko: string;
+  summary_ko: string;
+  priority: number;
+  source_type: LocalEventSourceType;
+  link: string | null;
+  created_at: string;
+}
+
+function mapLocalEventRow(row: LocalEventRow): LocalEventItem {
+  const clampedPriority = row.priority === 1 ? 1 : row.priority === 3 ? 3 : 2;
+  return {
+    id: row.id,
+    event_date: row.event_date,
+    end_date: row.end_date,
+    category_ko: row.category_ko,
+    place_ko: row.place_ko,
+    title_ko: row.title_ko,
+    summary_ko: row.summary_ko,
+    priority: clampedPriority,
+    source_type: row.source_type,
+    link: row.link,
+    created_at: row.created_at,
+  };
+}
+
+export function listUpcomingLocalEvents(fromDate: string, toDate: string): LocalEventItem[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT * FROM local_events
+       WHERE (event_date >= ? AND event_date <= ?)
+          OR (end_date IS NOT NULL AND event_date <= ? AND end_date >= ?)
+       ORDER BY event_date ASC, priority ASC, id ASC`
+    )
+    .all(fromDate, toDate, toDate, fromDate) as unknown as LocalEventRow[];
+
+  return rows.map(mapLocalEventRow);
+}
+
+export function listAllLocalEvents(limit = 60): LocalEventItem[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT * FROM local_events ORDER BY event_date DESC, priority ASC, id DESC LIMIT ?")
+    .all(limit) as unknown as LocalEventRow[];
+
+  return rows.map(mapLocalEventRow);
+}
+
+export function upsertLocalEvent(
+  input: Omit<LocalEventItem, "id" | "created_at">
+): LocalEventItem {
+  const db = getDb();
+  const ts = nowIso();
+  db.prepare(
+    `INSERT INTO local_events
+      (event_date, end_date, category_ko, place_ko, title_ko, summary_ko, priority, source_type, link, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(event_date, place_ko, title_ko) DO UPDATE SET
+       end_date = COALESCE(excluded.end_date, local_events.end_date),
+       category_ko = excluded.category_ko,
+       summary_ko = excluded.summary_ko,
+       priority = MIN(local_events.priority, excluded.priority),
+       link = COALESCE(excluded.link, local_events.link)`
+  ).run(
+    input.event_date,
+    input.end_date ?? null,
+    input.category_ko,
+    input.place_ko,
+    input.title_ko,
+    input.summary_ko,
+    input.priority,
+    input.source_type,
+    input.link ?? null,
+    ts
+  );
+
+  const row = db
+    .prepare(
+      `SELECT * FROM local_events WHERE event_date = ? AND place_ko = ? AND title_ko = ? LIMIT 1`
+    )
+    .get(input.event_date, input.place_ko, input.title_ko) as unknown as LocalEventRow;
+
+  return mapLocalEventRow(row);
+}
+
+export function deleteLocalEvent(id: number): boolean {
+  const db = getDb();
+  const res = db.prepare("DELETE FROM local_events WHERE id = ?").run(id);
+  return Number(res.changes) > 0;
+}
+

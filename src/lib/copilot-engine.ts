@@ -5,10 +5,12 @@ import {
   getDb,
   insertCopilotMessage,
   listContextMemories,
+  upsertLocalEvent,
 } from "./db";
 import { detectProductCategory, ingestChatCorrection } from "./memory-ingestor";
 import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
 import { planCopilotTurnWithLlm } from "./providers/llm";
+import { extractDatedEventFromOwnerChat } from "./providers/local-events";
 import type {
   CopilotMessage,
   DailyBriefing,
@@ -89,6 +91,16 @@ export async function processCopilotMessage(params: {
     message: trimmed,
   });
 
+  // Also capture dated neighborhood/school/park events mentioned by 사장님 into local_events
+  const extractedEvent = extractDatedEventFromOwnerChat(briefingDate, trimmed);
+  if (extractedEvent) {
+    try {
+      upsertLocalEvent(extractedEvent);
+    } catch {
+      // Non-fatal
+    }
+  }
+
   const wantsReset = /원래대로|초기화|처음대로/.test(trimmed);
   const mutations: PlanDiffEntry[] = [];
   let updatedPlan: OrderPlanItem[] = [...existing.current_plan];
@@ -104,6 +116,7 @@ export async function processCopilotMessage(params: {
       currentPlan: existing.current_plan,
       weather: existing.weather,
       trends: existing.trends,
+      localEvents: existing.local_events,
       memories: listContextMemories(true),
     });
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Activity,
   Brain,
+  CalendarDays,
   CheckCircle2,
   Cpu,
   Download,
@@ -23,12 +24,14 @@ import type {
   CopilotMessage,
   DailyBriefing,
   DeliveryReceipt,
+  LocalEventCategoryKo,
+  LocalEventItem,
   MemoryCategory,
   StateEvent,
   SwarmRunReport,
 } from "@/lib/types";
 
-type AdminTab = "audit" | "memories" | "swarm";
+type AdminTab = "audit" | "memories" | "events" | "swarm";
 
 interface EpisodeDetail {
   briefing: DailyBriefing;
@@ -76,6 +79,7 @@ export function AdminConsoleClient() {
   const [activeTab, setActiveTab] = useState<AdminTab>("audit");
   const [briefings, setBriefings] = useState<DailyBriefing[]>([]);
   const [memories, setMemories] = useState<ContextMemory[]>([]);
+  const [localEvents, setLocalEvents] = useState<LocalEventItem[]>([]);
   const [swarmRuns, setSwarmRuns] = useState<SwarmRunReport[]>([]);
   const [jsonlPreview, setJsonlPreview] = useState<string>("");
   const [episodeCount, setEpisodeCount] = useState<number>(0);
@@ -85,6 +89,7 @@ export function AdminConsoleClient() {
   const [regenerating, setRegenerating] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [pushing, setPushing] = useState(false);
+  const [refreshingEvents, setRefreshingEvents] = useState(false);
   const [lastDeliveryReceipt, setLastDeliveryReceipt] = useState<DeliveryReceipt | null>(null);
   const [runningSwarm, setRunningSwarm] = useState(false);
   const [autoApplySwarm, setAutoApplySwarm] = useState(true);
@@ -92,6 +97,12 @@ export function AdminConsoleClient() {
   const [runtimeStatus, setRuntimeStatus] = useState<{
     llm: { configured: boolean; provider: string; model: string | null };
     delivery: { provider: string; channel: string };
+    neis?: {
+      configured: boolean;
+      trackedSchoolsCount: number;
+      tier1Schools: string[];
+      tier2Schools: string[];
+    };
   } | null>(null);
 
   const [authChecked, setAuthChecked] = useState(false);
@@ -109,17 +120,27 @@ export function AdminConsoleClient() {
   const [newHint, setNewHint] = useState("+15%");
   const [savingMem, setSavingMem] = useState(false);
 
+  // Add Local Event form state
+  const [evDate, setEvDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [evCategory, setEvCategory] = useState<LocalEventCategoryKo>("동네행사");
+  const [evPlaceKo, setEvPlaceKo] = useState("");
+  const [evTitleKo, setEvTitleKo] = useState("");
+  const [evSummaryKo, setEvSummaryKo] = useState("");
+  const [evPriority, setEvPriority] = useState<1 | 2 | 3>(1);
+  const [savingEvent, setSavingEvent] = useState(false);
+
   async function refreshAll() {
     try {
-      const [bRes, mRes, sRes, jRes, stRes] = await Promise.all([
+      const [bRes, mRes, eRes, sRes, jRes, stRes] = await Promise.all([
         fetch("/api/briefings", { cache: "no-store" }),
         fetch("/api/admin/memories", { cache: "no-store" }),
+        fetch("/api/admin/events", { cache: "no-store" }),
         fetch("/api/admin/swarm-run", { cache: "no-store" }),
         fetch("/api/admin/export-jsonl?preview=1", { cache: "no-store" }),
         fetch("/api/admin/status", { cache: "no-store" }),
       ]);
 
-      if ([mRes, sRes, jRes, stRes].some((r) => r.status === 401)) {
+      if ([mRes, eRes, sRes, jRes, stRes].some((r) => r.status === 401)) {
         setAuthEnabled(true);
         setAuthenticated(false);
         return;
@@ -132,6 +153,10 @@ export function AdminConsoleClient() {
       if (mRes.ok) {
         const mData = (await mRes.json()) as { memories: ContextMemory[] };
         setMemories(mData.memories);
+      }
+      if (eRes.ok) {
+        const eData = (await eRes.json()) as { events: LocalEventItem[] };
+        setLocalEvents(eData.events);
       }
       if (sRes.ok) {
         const sData = (await sRes.json()) as { runs: SwarmRunReport[] };
@@ -359,6 +384,66 @@ export function AdminConsoleClient() {
     }
   }
 
+  async function handleRefreshLocalEvents() {
+    setRefreshingEvents(true);
+    try {
+      const res = await fetch("/api/admin/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "refresh" }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { refreshedCount: number; events: LocalEventItem[] };
+        setLocalEvents(data.events);
+        flashNotice(
+          `Refreshed hyper-local events (NEIS + library rules + Search Grounding): ${data.refreshedCount} upcoming events ready.`
+        );
+      }
+    } finally {
+      setRefreshingEvents(false);
+    }
+  }
+
+  async function handleAddLocalEvent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!evPlaceKo.trim() || !evTitleKo.trim() || !evSummaryKo.trim() || savingEvent) return;
+    setSavingEvent(true);
+    try {
+      const res = await fetch("/api/admin/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          event_date: evDate,
+          category_ko: evCategory,
+          place_ko: evPlaceKo.trim(),
+          title_ko: evTitleKo.trim(),
+          summary_ko: evSummaryKo.trim(),
+          priority: evPriority,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { events: LocalEventItem[] };
+        setLocalEvents(data.events);
+        setEvPlaceKo("");
+        setEvTitleKo("");
+        setEvSummaryKo("");
+        flashNotice("Saved local event. It will automatically feed into upcoming morning briefings.");
+      }
+    } finally {
+      setSavingEvent(false);
+    }
+  }
+
+  async function handleDeleteLocalEvent(id: number) {
+    const res = await fetch(`/api/admin/events?id=${id}`, { method: "DELETE" });
+    if (res.ok) {
+      const data = (await res.json()) as { events: LocalEventItem[] };
+      setLocalEvents(data.events);
+      flashNotice(`Deleted local event #${id}.`);
+    }
+  }
+
   // Compute KPIs
   const totalEpisodes = briefings.length;
   const readEpisodes = briefings.filter((b) => b.open_count > 0).length;
@@ -508,6 +593,14 @@ export function AdminConsoleClient() {
                 : "deterministic (zero-key)"}
             </span>
           )}
+          {runtimeStatus?.neis && (
+            <span className="admin-store-tag">
+              NEIS:{" "}
+              {runtimeStatus.neis.configured
+                ? `connected (${runtimeStatus.neis.trackedSchoolsCount} schools)`
+                : "not configured"}
+            </span>
+          )}
         </div>
         <div className="admin-actions">
           <button
@@ -641,6 +734,17 @@ export function AdminConsoleClient() {
           >
             <Brain size={16} />
             <span>Context Database ({activeMemCount})</span>
+          </button>
+          <button
+            type="button"
+            id="admin-tab-events"
+            role="tab"
+            aria-selected={activeTab === "events"}
+            className={`admin-tab ${activeTab === "events" ? "active" : ""}`}
+            onClick={() => setActiveTab("events")}
+          >
+            <CalendarDays size={16} />
+            <span>Local Events ({localEvents.length})</span>
           </button>
           <button
             type="button"
@@ -1263,6 +1367,195 @@ export function AdminConsoleClient() {
                   {jsonlPreview || "No episodes available yet."}
                 </pre>
               </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB: LOCAL EVENTS (NEIS + LIBRARY + STARFIELD + PARKS + OWNER/ADMIN) */}
+        {activeTab === "events" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <div>
+                  <h2 className="admin-panel-title">
+                    Hyper-Local Events &amp; School Calendars ({localEvents.length})
+                  </h2>
+                  <p style={{ fontSize: 12, color: "var(--admin-ink-muted)", marginTop: 2 }}>
+                    Tier 1 (doorstep/core): 위례중·위례고·위례초 (NEIS), 스타필드시티 위례, 하남시 위례도서관 (매주 목요일 휴관) · Tier 2: 위례숲초·덕수고·위례솔중, 인근 공원·하남시 행사 · Tier 3: 동네행사.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  id="admin-refresh-events"
+                  className="admin-btn primary"
+                  onClick={() => void handleRefreshLocalEvents()}
+                  disabled={refreshingEvents}
+                >
+                  <RefreshCw size={15} />
+                  <span>{refreshingEvents ? "Refreshing..." : "Refresh NEIS & Local Events"}</span>
+                </button>
+              </div>
+
+              <div style={{ overflowX: "auto" }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Priority</th>
+                      <th>Category</th>
+                      <th>Place &amp; Event (Korean)</th>
+                      <th>Source</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {localEvents.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ textAlign: "center", color: "var(--admin-ink-muted)", padding: 20 }}>
+                          No local events cached yet. Click <strong>Refresh NEIS &amp; Local Events</strong> or add one below.
+                        </td>
+                      </tr>
+                    ) : (
+                      localEvents.map((ev) => (
+                        <tr key={ev.id ?? `${ev.event_date}-${ev.place_ko}-${ev.title_ko}`}>
+                          <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{ev.event_date}</td>
+                          <td>
+                            <span className="admin-badge">Tier {ev.priority}</span>
+                          </td>
+                          <td>{ev.category_ko}</td>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>
+                              {ev.place_ko} · {ev.title_ko}
+                            </div>
+                            <div style={{ fontSize: 12, color: "var(--admin-ink-muted)", marginTop: 2 }}>
+                              {ev.summary_ko}
+                            </div>
+                          </td>
+                          <td>
+                            <span className="admin-badge">{ev.source_type}</span>
+                          </td>
+                          <td>
+                            {ev.id !== undefined && (
+                              <button
+                                type="button"
+                                className="admin-btn danger"
+                                onClick={() => void handleDeleteLocalEvent(ev.id!)}
+                                title="Delete event"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <h2 className="admin-panel-title">Add Manual Local Event (Pure Korean for Owner UI)</h2>
+              </div>
+              <form
+                onSubmit={(e) => void handleAddLocalEvent(e)}
+                style={{
+                  padding: 16,
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+                  gap: 12,
+                }}
+              >
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Event Date</span>
+                  <input
+                    type="date"
+                    value={evDate}
+                    onChange={(e) => setEvDate(e.target.value)}
+                    required
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Category</span>
+                  <select
+                    value={evCategory}
+                    onChange={(e) => setEvCategory(e.target.value as LocalEventCategoryKo)}
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  >
+                    <option value="학교">학교 (School)</option>
+                    <option value="도서관">도서관 (Library)</option>
+                    <option value="스타필드">스타필드 (Starfield)</option>
+                    <option value="공원·하남시">공원·하남시 (Park / Hanam)</option>
+                    <option value="동네행사">동네행사 (Neighborhood)</option>
+                  </select>
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Priority Tier</span>
+                  <select
+                    value={evPriority}
+                    onChange={(e) => setEvPriority(Number(e.target.value) as 1 | 2 | 3)}
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  >
+                    <option value={1}>Tier 1 (Doorstep / Core)</option>
+                    <option value={2}>Tier 2 (Spillover / Park)</option>
+                    <option value={3}>Tier 3 (Community)</option>
+                  </select>
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Place (Korean)</span>
+                  <input
+                    type="text"
+                    value={evPlaceKo}
+                    onChange={(e) => setEvPlaceKo(e.target.value)}
+                    placeholder="예: 위례 지웰푸르지오"
+                    required
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Event Title (Korean)</span>
+                  <input
+                    type="text"
+                    value={evTitleKo}
+                    onChange={(e) => setEvTitleKo(e.target.value)}
+                    placeholder="예: 단지 플리마켓 장터"
+                    required
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <label
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    gridColumn: "1 / -1",
+                  }}
+                >
+                  <span>Ordering Impact Summary (Korean)</span>
+                  <input
+                    type="text"
+                    value={evSummaryKo}
+                    onChange={(e) => setEvSummaryKo(e.target.value)}
+                    placeholder="예: 주말 오후 가족 방문객이 늘어 생수·음료·간식 수요가 올라갈 수 있습니다."
+                    required
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <button
+                    type="submit"
+                    className="admin-btn primary"
+                    disabled={savingEvent || !evPlaceKo.trim() || !evTitleKo.trim() || !evSummaryKo.trim()}
+                  >
+                    <Plus size={15} />
+                    <span>{savingEvent ? "Saving..." : "Add Local Event"}</span>
+                  </button>
+                </div>
+              </form>
             </section>
           </div>
         )}

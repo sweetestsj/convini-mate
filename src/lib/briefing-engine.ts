@@ -7,6 +7,7 @@ import {
 } from "./db";
 import { ingestEvaluationFeedback, ingestPlanOverrideFeedback } from "./memory-ingestor";
 import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
+import { fetchAndMergeUpcomingLocalEvents } from "./providers/local-events";
 import { fetchWiryeLocalNews } from "./providers/news";
 import { generateBriefingPlanAndSummaryWithLlm } from "./providers/llm";
 import { fetchTrendingConviniItems } from "./providers/trends";
@@ -14,6 +15,7 @@ import { fetchWiryeWeather } from "./providers/weather";
 import type {
   ContextMemory,
   DailyBriefing,
+  LocalEventItem,
   LocalNewsItem,
   OrderPlanItem,
   TrendingItem,
@@ -222,6 +224,7 @@ function buildKoreanSummary(
 function buildDeterministicRecommendationsKo(
   weather: WeatherBundle,
   trends: TrendingItem[],
+  localEvents: LocalEventItem[],
   plan: OrderPlanItem[]
 ): string[] {
   const recs: string[] = [];
@@ -240,6 +243,11 @@ function buildDeterministicRecommendationsKo(
 
   if (air.gradeKo === "나쁨" || air.gradeKo === "매우 나쁨") {
     recs.push(`미세먼지가 '${air.gradeKo}' 수준이라 마스크와 생수를 눈에 잘 띄게 챙겨 두세요.`);
+  }
+
+  if (localEvents.length > 0) {
+    const topEvent = localEvents[0];
+    recs.push(`[${topEvent.place_ko} · ${topEvent.title_ko}] ${topEvent.summary_ko}`);
   }
 
   const boosted = plan
@@ -268,21 +276,28 @@ async function generateAndPersistBriefing(
     return existing;
   }
 
-  const [weather, news, trends] = await Promise.all([
+  const [weather, news, trends, localEvents] = await Promise.all([
     fetchWiryeWeather(),
     fetchWiryeLocalNews(),
     fetchTrendingConviniItems(),
+    fetchAndMergeUpcomingLocalEvents(dateStr, forceRegenerate),
   ]);
   const activeMemories = listContextMemories(true);
   const baselinePlan = buildDraftPlan(weather, news, activeMemories);
   const deterministicSummaryKo = buildKoreanSummary(weather, news, baselinePlan, activeMemories);
-  const deterministicRecsKo = buildDeterministicRecommendationsKo(weather, trends, baselinePlan);
+  const deterministicRecsKo = buildDeterministicRecommendationsKo(
+    weather,
+    trends,
+    localEvents,
+    baselinePlan
+  );
 
   const llmOutcome = await generateBriefingPlanAndSummaryWithLlm({
     briefingDate: dateStr,
     weather,
     news,
     trends,
+    localEvents,
     baselinePlan,
     memories: activeMemories,
   });
@@ -329,7 +344,7 @@ async function generateAndPersistBriefing(
     db.prepare(
       `UPDATE daily_briefings
        SET status = 'delivered', weather_json = ?, news_json = ?, trends_json = ?,
-           summary_ko = ?, recommendations_ko_json = ?,
+           local_events_json = ?, summary_ko = ?, recommendations_ko_json = ?,
            context_snapshot_json = ?, draft_plan_json = ?, current_plan_json = ?,
            final_plan_json = NULL, plan_diff_json = ?, finalized_at = NULL, updated_at = ?
        WHERE briefing_date = ?`
@@ -337,6 +352,7 @@ async function generateAndPersistBriefing(
       JSON.stringify(weather),
       JSON.stringify(news),
       JSON.stringify(trends),
+      JSON.stringify(localEvents),
       summaryKo,
       JSON.stringify(recommendationsKo),
       JSON.stringify(contextSnapshot),
@@ -350,6 +366,7 @@ async function generateAndPersistBriefing(
       regenerated: true,
       memoriesInjected: contextSnapshot.length,
       trendsCount: trends.length,
+      localEventsCount: localEvents.length,
       summaryEngine,
       planEngine,
       ...(llmFallbackReason ? { llmFallbackReason } : {}),
@@ -358,17 +375,19 @@ async function generateAndPersistBriefing(
   } else if (!latestExisting) {
     const insertRes = db.prepare(
       `INSERT OR IGNORE INTO daily_briefings (
-        id, briefing_date, status, weather_json, news_json, trends_json, summary_ko, recommendations_ko_json,
+        id, briefing_date, status, weather_json, news_json, trends_json, local_events_json,
+        summary_ko, recommendations_ko_json,
         context_snapshot_json, draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
         first_opened_at, last_opened_at, open_count, finalized_at, rating, evaluation_memo, evaluated_at,
         created_at, updated_at
-      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
+      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
     ).run(
       dateStr,
       dateStr,
       JSON.stringify(weather),
       JSON.stringify(news),
       JSON.stringify(trends),
+      JSON.stringify(localEvents),
       summaryKo,
       JSON.stringify(recommendationsKo),
       JSON.stringify(contextSnapshot),
@@ -384,6 +403,7 @@ async function generateAndPersistBriefing(
         weatherSource: weather.source,
         newsCount: news.length,
         trendsCount: trends.length,
+        localEventsCount: localEvents.length,
         memoriesInjected: contextSnapshot.length,
         summaryEngine,
         planEngine,

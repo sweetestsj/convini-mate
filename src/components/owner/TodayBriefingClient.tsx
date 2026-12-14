@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  CalendarDays,
   CheckCircle2,
   Clock,
   CloudSun,
@@ -14,7 +15,7 @@ import {
   Send,
   Sparkles,
 } from "lucide-react";
-import { formatKoreanDate, RATING_LABELS_KO } from "@/lib/date";
+import { formatKoreanDate, formatRelativeKoreanEventDate, RATING_LABELS_KO } from "@/lib/date";
 import type { CopilotMessage, DailyBriefing } from "@/lib/types";
 
 const QUICK_PROMPTS_KO = [
@@ -405,6 +406,70 @@ export function TodayBriefingClient() {
           </div>
         )}
       </section>
+
+      {/* Upcoming Local Events (Schools, Library, Starfield, Parks, Neighborhood) */}
+      {briefing.local_events && briefing.local_events.length > 0 && (
+        <section className="owner-card" aria-label="이번 주 주변 일정">
+          <h2 className="owner-card-title">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <CalendarDays size={22} color="var(--owner-green)" />
+              이번 주 주변 일정
+            </span>
+          </h2>
+          <p className="plan-reason">
+            매장 주변 학교·위례도서관·스타필드·공원 일정 중 발주에 참고할 소식입니다.
+          </p>
+          <div className="news-list">
+            {briefing.local_events.slice(0, 5).map((ev, idx) => (
+              <div
+                key={`${ev.event_date}-${ev.place_ko}-${ev.title_ko}-${idx}`}
+                className="news-item"
+                style={{ alignItems: "flex-start" }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, flexShrink: 0 }}>
+                  <span
+                    className="news-tag"
+                    style={
+                      ev.priority === 1
+                        ? {
+                            background: "var(--owner-green-soft)",
+                            color: "var(--owner-green-dark)",
+                          }
+                        : undefined
+                    }
+                  >
+                    {ev.category_ko}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "var(--owner-ink-muted)",
+                      textAlign: "center",
+                    }}
+                  >
+                    {formatRelativeKoreanEventDate(briefing.briefing_date, ev.event_date)}
+                  </span>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                  <span className="news-title" style={{ fontWeight: 700 }}>
+                    {ev.place_ko} · {ev.title_ko}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 15,
+                      color: "var(--owner-ink-muted)",
+                      wordBreak: "keep-all",
+                    }}
+                  >
+                    {ev.summary_ko}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Trending Snacks / Food / Celebrity Collabs */}
       {briefing.trends.length > 0 && (
