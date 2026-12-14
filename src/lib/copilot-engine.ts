@@ -262,7 +262,7 @@ export async function processCopilotMessage(params: {
     const today = existing.weather.days[0];
     const tomorrow = existing.weather.days[1];
     replyParts.push(
-      `오늘 위례중앙광장은 ${today?.conditionKo ?? "맑음"}(최저 ${today?.tempMin ?? 0}도, 최고 ${today?.tempMax ?? 8}도), 미세먼지 '${existing.weather.airQuality.gradeKo}'입니다.`
+      `오늘 위례 지웰푸르지오 일대는 ${today?.conditionKo ?? "맑음"}(최저 ${today?.tempMin ?? 0}도, 최고 ${today?.tempMax ?? 8}도), 미세먼지 '${existing.weather.airQuality.gradeKo}'입니다.`
     );
     if (tomorrow) {
       replyParts.push(

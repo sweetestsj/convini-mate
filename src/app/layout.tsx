@@ -24,8 +24,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "오늘의 발주 도우미 · 위례중앙광장 편의점",
-  description: "위례중앙광장 편의점 아침 발주 안내와 맞춤형 수량 조정 도우미",
+  title: "오늘의 발주 도우미 · 위례지웰 편의점",
+  description: "위례 지웰푸르지오 편의점 아침 발주 안내와 맞춤형 도우미",
 };
 
 export default function RootLayout({

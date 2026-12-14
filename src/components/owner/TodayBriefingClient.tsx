@@ -253,7 +253,7 @@ export function TodayBriefingClient() {
     return (
       <div className="owner-container">
         <div className="owner-card">
-          <p className="owner-summary-text">오늘 위례중앙광장 날씨와 발주 안내를 준비하고 있습니다...</p>
+          <p className="owner-summary-text">오늘 위례 지웰푸르지오 일대 날씨와 발주 안내를 준비하고 있습니다...</p>
         </div>
       </div>
     );
@@ -266,7 +266,7 @@ export function TodayBriefingClient() {
       {/* Header */}
       <header className="owner-header">
         <div className="owner-header-top">
-          <span className="owner-store-name">위례중앙광장 편의점</span>
+          <span className="owner-store-name">위례지웰 편의점</span>
           <span className={`owner-status-pill ${statusInfo.cls}`}>
             <CheckCircle2 size={16} />
             {statusInfo.label}
@@ -345,11 +345,11 @@ export function TodayBriefingClient() {
       </section>
 
       {/* Weather & Fine Dust + Fresh Local Wirye News */}
-      <section className="owner-card" aria-label="위례광장 날씨와 동네 소식">
+      <section className="owner-card" aria-label="위례 지웰 날씨와 동네 소식">
         <h2 className="owner-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <CloudSun size={22} color="var(--owner-green)" />
-            위례광장 날씨·미세먼지
+            위례 지웰 날씨·미세먼지
           </span>
         </h2>
 

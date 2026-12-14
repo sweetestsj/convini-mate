@@ -23,7 +23,7 @@ export function buildPureKoreanPushMessage(briefing: DailyBriefing, appBaseUrl: 
     .slice(0, 3);
 
   const lines = [
-    `[위례중앙광장 편의점] ${dateLabel} 아침 발주 안내`,
+    `[위례지웰 편의점] ${dateLabel} 아침 발주 안내`,
     today
       ? `오늘 날씨: ${today.conditionKo} (${today.tempMin}도 ~ ${today.tempMax}도, 비 ${today.precipProb}%) · 미세먼지 ${air.gradeKo}`
       : `오늘 미세먼지: ${air.gradeKo}`,
@@ -64,7 +64,7 @@ export class ConsoleWebhookDeliveryProvider implements DeliveryProvider {
           signal: controller.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            storeId: "wirye-central-plaza",
+            storeId: "wirye-gwell",
             briefingDate: briefing.briefing_date,
             messageKo: messagePreviewKo,
             appUrl: appBaseUrl,

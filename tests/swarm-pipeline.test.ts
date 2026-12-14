@@ -16,8 +16,8 @@ describe("swarm-pipeline", () => {
 
     for (const ep of episodes) {
       assert.equal(ep.schema_version, "1.0.0");
-      assert.equal(ep.store_id, "wirye-central-plaza");
-      assert.equal(ep.episode_id, `wirye-central-plaza:${ep.briefing_date}`);
+      assert.equal(ep.store_id, "wirye-gwell");
+      assert.equal(ep.episode_id, `wirye-gwell:${ep.briefing_date}`);
       assert.ok(Array.isArray(ep.draft_plan));
       assert.ok(Array.isArray(ep.conversation_trace));
       assert.ok(Array.isArray(ep.state_events));
@@ -31,7 +31,7 @@ describe("swarm-pipeline", () => {
     for (const line of lines) {
       const parsed = JSON.parse(line) as { schema_version: string; store_id: string };
       assert.equal(parsed.schema_version, "1.0.0");
-      assert.equal(parsed.store_id, "wirye-central-plaza");
+      assert.equal(parsed.store_id, "wirye-gwell");
     }
   });
 
