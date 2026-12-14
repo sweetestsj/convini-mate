@@ -6,7 +6,7 @@ services:
     container_name: convini-mate
     restart: unless-stopped
     ports:
-      - "${PORT:-5871}:5871"
+      - "127.0.0.1:${PORT:-5871}:5871"
     env_file:
       - path: .env
         required: false
