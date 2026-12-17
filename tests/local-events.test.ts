@@ -125,4 +125,59 @@ describe("Hyper-local venue rules, sorting, chat extraction & DB persistence", (
 
     assert.equal(deleteLocalEvent(saved.id!), true);
   });
+
+  it("builds pure-Korean 내일 발주 참고사항 combining tomorrow weather and tomorrow local events", async () => {
+    const { buildDeterministicTomorrowNotesKo } = await import("../src/lib/briefing-engine");
+    const notes = buildDeterministicTomorrowNotesKo(
+      {
+        locationKo: "위례 지웰푸르지오",
+        locationEn: "Wirye Gwell",
+        fetchedAt: "2026-12-16T06:00:00Z",
+        source: "open-meteo",
+        days: [
+          {
+            date: "2026-12-16",
+            labelKo: "오늘",
+            tempMin: 1,
+            tempMax: 8,
+            precipProb: 10,
+            precipMm: 0,
+            weatherCode: 0,
+            conditionKo: "맑음",
+            conditionEn: "Clear",
+          },
+          {
+            date: "2026-12-17",
+            labelKo: "내일",
+            tempMin: -2,
+            tempMax: 3,
+            precipProb: 70,
+            precipMm: 5.0,
+            weatherCode: 61,
+            conditionKo: "비",
+            conditionEn: "Rain",
+          },
+        ],
+        airQuality: { pm10: 25, pm25: 12, gradeKo: "좋음", gradeEn: "Good", source: "open-meteo" },
+      },
+      [
+        {
+          event_date: "2026-12-17",
+          category_ko: "도서관",
+          place_ko: "하남시 위례도서관",
+          title_ko: "정기 휴관일 (매주 목요일)",
+          summary_ko: "도서관 휴관일로 낮 시간대 음료와 간식 수요가 줄 수 있습니다.",
+          priority: 1,
+          source_type: "library_rule",
+        },
+      ]
+    );
+
+    assert.ok(notes.length >= 2);
+    assert.ok(notes[0].includes("내일"));
+    assert.ok(notes.some((n) => n.includes("하남시 위례도서관")));
+    for (const note of notes) {
+      assert.equal(containsEnglishLetters(note), false);
+    }
+  });
 });

@@ -37,6 +37,7 @@ function makeSampleBriefing(): DailyBriefing {
     local_events: [],
     summary_ko: "오늘은 비가 예상되어 우산과 따뜻한 음료를 넉넉히 준비합니다.",
     recommendations_ko: [],
+    tomorrow_notes_ko: [],
     context_snapshot: [],
     draft_plan: [],
     current_plan: [

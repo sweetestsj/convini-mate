@@ -41,6 +41,7 @@ export interface LlmPlanAdjustment {
 export interface LlmBriefingResult {
   summaryKo: string;
   recommendationsKo: string[];
+  tomorrowNotesKo: string[];
   planAdjustments: LlmPlanAdjustment[];
   provider: "gemini" | "openai";
 }
@@ -58,7 +59,7 @@ export function containsEnglishLetters(text: string): boolean {
 }
 
 /**
- * Normalize common harmless tokens (like PM2.5, PM10, GS25, °C) into pure Korean
+ * Normalize common harmless tokens (like PM2.5, PM10, GS25, SNS, °C) into pure Korean
  * so valid LLM responses are not discarded over minor unit/brand tokens.
  */
 export function sanitizeKoreanCopy(text: string): string {
@@ -67,6 +68,7 @@ export function sanitizeKoreanCopy(text: string): string {
     .replace(/PM\s*2\.5/gi, "초미세먼지")
     .replace(/PM\s*10/gi, "미세먼지")
     .replace(/GS\s*25/gi, "편의점")
+    .replace(/\bSNS\b/gi, "온라인")
     .replace(/°\s*C/gi, "도")
     .replace(/℃/g, "도")
     .replace(/\s+/g, " ")
@@ -295,17 +297,32 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
     "당신은 경기도 하남시 학암동 위례대로 220-1(위례 지웰푸르지오 단지 내 상가) 위례지웰 편의점 사장님의 아침 발주를 돕는 친절하고 실전적인 도우미입니다.",
     "상권 특성: 784세대 중대형 주거형 오피스텔 대단지, 도보 2~3분 거리 스타필드시티 위례·하남시 위례도서관(매주 목요일 휴관), 인근 위례중·위례고·위례초 통학권, 휴먼링·장지천 공원 산책객과 가족 단위 야식·간편식 수요가 핵심입니다.",
     "호칭이 필요할 때는 '사장님'으로만 부르거나 호칭 없이 자연스럽게 작성하고, 가족 호칭은 사용하지 마세요.",
-    "중요 규칙: 모든 한국어 문장(summaryKo, recommendationsKo, reasonKo)에는 영어 알파벳(A-Z, a-z)을 단 한 글자도 쓰지 마세요. 순수한 한국어 존댓말만 사용하세요.",
-    "임의의 정확한 재고 개수(예: '24개', '14개')를 지어내지 말고, 날씨(오늘·내일·모레), 미세먼지, 이번 주 주변 일정(upcomingLocalEvents: 학교 학사일정·도서관 휴관/프로그램·스타필드·공원·동네행사), 하남 위례 동네 소식, 요즘 유행하는 간식·음료·연예인 협업 신상(recentTrends), 그리고 지난 매장 기억을 종합해 실질적인 발주 방향을 제안하세요.",
-    "upcomingLocalEvents 중 우선순위 1순위(인근 학교 시험·방학·행사, 위례도서관 목요일 휴관, 스타필드 행사)가 있으면 summaryKo나 recommendationsKo에 구체적인 발주 영향으로 꼭 연결해 주세요.",
+    "중요 규칙: 모든 한국어 문장(summaryKo, recommendationsKo, tomorrowNotesKo, reasonKo)에는 영어 알파벳(A-Z, a-z)을 단 한 글자도 쓰지 마세요. 순수한 한국어 존댓말만 사용하세요.",
+    "임의의 정확한 재고 개수(예: '24개', '14개')를 지어내지 말고, 날씨(오늘·내일·모레), 미세먼지, 이번 주 주변 일정(upcomingLocalEvents: 학교 학사일정·도서관 휴관/프로그램·스타필드·공원·동네행사), 하남 위례 동네 소식, 요즘 뜨는 캐릭터·온라인 화제 상품·신상(recentTrends), 그리고 지난 매장 기억을 종합해 실질적인 발주 방향을 제안하세요.",
+    "upcomingLocalEvents 중 우선순위 1순위(인근 학교 시험·방학·행사, 위례도서관 목요일 휴관, 스타필드 행사)가 있으면 summaryKo나 recommendationsKo, tomorrowNotesKo에 구체적인 발주 영향으로 꼭 연결해 주세요.",
     "summaryKo는 3~4문장으로 따뜻하고 명확하게 작성하세요.",
-    "recommendationsKo는 오늘 발주 시 바로 참고할 수 있는 핵심 추천 4~5개 문장 배열로 작성하세요 (예: 날씨/폐기 대비, 주변 학교·도서관·스타필드·공원 일정 반영, 유행 신상·간식 포인트 포함).",
-    '반드시 다음 JSON 형식으로만 응답하세요: {"summaryKo":"...","recommendationsKo":["...","..."],"planAdjustments":[{"itemId":"...","suggestedQty":20,"reasonKo":"..."}]}',
+    "recommendationsKo는 오늘 발주 시 바로 참고할 수 있는 핵심 추천 4~5개 문장 배열로 작성하세요 (예: 날씨/폐기 대비, 주변 학교·도서관·스타필드·공원 일정 반영, 유행 캐릭터·신상·간식 포인트 포함).",
+    "tomorrowNotesKo는 오늘 넣는 발주가 내일 매대에 들어오는 점을 고려해, 내일 날씨·기온 변화·내일 예정된 학교·도서관·스타필드·주변 일정에 맞춰 미리 대비할 '내일 발주 참고사항' 2~3개 문장 배열로 작성하세요.",
+    '반드시 다음 JSON 형식으로만 응답하세요: {"summaryKo":"...","recommendationsKo":["...","..."],"tomorrowNotesKo":["...","..."],"planAdjustments":[{"itemId":"...","suggestedQty":20,"reasonKo":"..."}]}',
   ].join("\n");
+
+  const tomorrowWeather = input.weather.days[1] ?? null;
+  const tomorrowDate = tomorrowWeather?.date ?? null;
+  const tomorrowEvents = tomorrowDate
+    ? (input.localEvents ?? []).filter((ev) => ev.event_date === tomorrowDate)
+    : [];
 
   const userPrompt = JSON.stringify({
     briefingDate: input.briefingDate,
     weatherDays: input.weather.days,
+    tomorrowWeather,
+    tomorrowEvents: tomorrowEvents.map((ev) => ({
+      priority: ev.priority,
+      categoryKo: ev.category_ko,
+      placeKo: ev.place_ko,
+      titleKo: ev.title_ko,
+      summaryKo: ev.summary_ko,
+    })),
     airQualityKo: input.weather.airQuality.gradeKo,
     upcomingLocalEvents: (input.localEvents ?? []).slice(0, 8).map((ev) => ({
       date: ev.event_date,
@@ -320,7 +337,7 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
       title: n.title,
       publishedAt: n.publishedAt,
     })),
-    recentTrends: (input.trends ?? []).slice(0, 5).map((t) => ({
+    recentTrends: (input.trends ?? []).slice(0, 6).map((t) => ({
       tagKo: t.tagKo,
       titleKo: t.titleKo,
       summaryKo: t.summaryKo,
@@ -348,6 +365,7 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
     const parsed = JSON.parse(raw.text) as {
       summaryKo?: string;
       recommendationsKo?: string[];
+      tomorrowNotesKo?: string[];
       planAdjustments?: Array<{
         itemId?: string;
         suggestedQty?: number;
@@ -370,6 +388,15 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
       const cleaned = sanitizeKoreanCopy(rec);
       if (cleaned.length >= 8 && !containsEnglishLetters(cleaned)) {
         recommendationsKo.push(cleaned);
+      }
+    }
+
+    const tomorrowNotesKo: string[] = [];
+    for (const note of parsed.tomorrowNotesKo ?? []) {
+      if (typeof note !== "string") continue;
+      const cleaned = sanitizeKoreanCopy(note);
+      if (cleaned.length >= 8 && !containsEnglishLetters(cleaned)) {
+        tomorrowNotesKo.push(cleaned);
       }
     }
 
@@ -396,6 +423,7 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
       result: {
         summaryKo,
         recommendationsKo: recommendationsKo.slice(0, 6),
+        tomorrowNotesKo: tomorrowNotesKo.slice(0, 4),
         planAdjustments,
         provider: raw.provider,
       },

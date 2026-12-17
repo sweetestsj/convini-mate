@@ -42,13 +42,14 @@ describe("providers/news freshness", () => {
 describe("providers/llm Korean sanitizer", () => {
   it("converts harmless unit/brand tokens into pure Korean while still catching English", () => {
     const cleaned = sanitizeKoreanCopy(
-      "오늘 GS25 앞 기온은 5°C이고 PM2.5와 PM10 모두 보통입니다."
+      "오늘 GS25 앞 기온은 5°C이고 PM2.5와 PM10 모두 보통입니다. SNS 인기 간식도 확인하세요."
     );
     assert.equal(containsEnglishLetters(cleaned), false);
     assert.ok(cleaned.includes("편의점"));
     assert.ok(cleaned.includes("초미세먼지"));
     assert.ok(cleaned.includes("미세먼지"));
     assert.ok(cleaned.includes("5도"));
+    assert.ok(cleaned.includes("온라인"));
 
     const leaked = sanitizeKoreanCopy("Order more kimbap today.");
     assert.equal(containsEnglishLetters(leaked), true);
@@ -58,11 +59,13 @@ describe("providers/llm Korean sanitizer", () => {
 import { classifyTrendTag, mergeAndDedupeTrends } from "../src/lib/providers/trends";
 
 describe("providers/trends classification and dedupe", () => {
-  it("classifies celebrity/collab, beverage, new release, and viral snack tags accurately", () => {
+  it("classifies character/goods, celebrity/collab, viral online, beverage, new release, and snack tags accurately", () => {
+    assert.equal(classifyTrendTag("산리오 쿠로미 키링 띠부씰 간식"), "캐릭터·굿즈");
     assert.equal(classifyTrendTag("인기 셰프 예능 협업 도시락 출시"), "연예인·방송");
+    assert.equal(classifyTrendTag("두바이 초콜릿 과자 품절 대란"), "온라인화제");
     assert.equal(classifyTrendTag("제로 탄산 하이볼 음료 인기"), "인기음료");
     assert.equal(classifyTrendTag("편의점 한정 신상 디저트 출시"), "신상");
-    assert.equal(classifyTrendTag("두바이 초콜릿 과자 품절 대란"), "유행간식");
+    assert.equal(classifyTrendTag("고소한 버터 쿠키 과자"), "유행간식");
   });
 
   it("merges Gemini-grounded trends ahead of RSS trends and deduplicates titles", () => {

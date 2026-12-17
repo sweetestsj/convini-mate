@@ -265,6 +265,57 @@ function buildDeterministicRecommendationsKo(
   return recs.slice(0, 5);
 }
 
+export function buildDeterministicTomorrowNotesKo(
+  weather: WeatherBundle,
+  localEvents: LocalEventItem[]
+): string[] {
+  const notes: string[] = [];
+  const today = weather.days[0];
+  const tomorrow = weather.days[1];
+
+  if (tomorrow) {
+    if (tomorrow.precipProb >= 50) {
+      notes.push(
+        `내일 ${tomorrow.conditionKo} 예보(강수 확률 ${tomorrow.precipProb}%)가 있어 우산·따뜻한 음료를 미리 챙기고 신선식품 폐기에 유의해 주세요.`
+      );
+    } else if (today && tomorrow.tempMax - today.tempMax <= -4) {
+      notes.push(
+        `내일은 오늘보다 낮 기온이 크게 내려가(${tomorrow.tempMin}도~${tomorrow.tempMax}도) 호빵·온장고 따뜻한 음료 수요가 늘어날 수 있습니다.`
+      );
+    } else if (today && tomorrow.tempMax - today.tempMax >= 4) {
+      notes.push(
+        `내일은 오늘보다 포근해져(${tomorrow.tempMin}도~${tomorrow.tempMax}도) 시원한 음료와 생수 회전이 빨라질 전망입니다.`
+      );
+    } else {
+      notes.push(
+        `내일 날씨는 ${tomorrow.conditionKo}(${tomorrow.tempMin}도~${tomorrow.tempMax}도, 강수 확률 ${tomorrow.precipProb}%)로 무난해 평소 인기 품목 위주로 안정적으로 준비해 보세요.`
+      );
+    }
+
+    const tomorrowEvents = localEvents.filter((ev) => ev.event_date === tomorrow.date);
+    for (const ev of tomorrowEvents.slice(0, 2)) {
+      notes.push(`[내일 일정 · ${ev.place_ko} ${ev.title_ko}] ${ev.summary_ko}`);
+    }
+
+    // Check if tomorrow is Saturday (6) or Sunday (0)
+    const [y, m, d] = tomorrow.date.split("-").map(Number);
+    if (y && m && d) {
+      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+      if (dow === 6 || dow === 0) {
+        notes.push(
+          "내일은 주말이라 스타필드시티 위례·휴먼링 산책객과 가족 단위 간식·주류·생수 수요가 평소보다 올라갈 수 있습니다."
+        );
+      } else if (dow === 1) {
+        notes.push(
+          "내일은 월요일 출근·등교 시작일이라 아침 커피, 삼각김밥, 간편 아침 식사류를 여유 있게 맞춰 두세요."
+        );
+      }
+    }
+  }
+
+  return notes.slice(0, 3);
+}
+
 const inFlightBriefings = new Map<string, Promise<DailyBriefing>>();
 
 async function generateAndPersistBriefing(
@@ -291,6 +342,7 @@ async function generateAndPersistBriefing(
     localEvents,
     baselinePlan
   );
+  const deterministicTomorrowNotesKo = buildDeterministicTomorrowNotesKo(weather, localEvents);
 
   const llmOutcome = await generateBriefingPlanAndSummaryWithLlm({
     briefingDate: dateStr,
@@ -325,6 +377,10 @@ async function generateAndPersistBriefing(
     llmOutcome.result && llmOutcome.result.recommendationsKo.length > 0
       ? llmOutcome.result.recommendationsKo
       : deterministicRecsKo;
+  const tomorrowNotesKo =
+    llmOutcome.result && llmOutcome.result.tomorrowNotesKo.length > 0
+      ? llmOutcome.result.tomorrowNotesKo
+      : deterministicTomorrowNotesKo;
   const summaryEngine = llmOutcome.result?.provider ?? "deterministic";
   const llmFallbackReason = llmOutcome.fallbackReason;
   const planDiff = computePlanDiff(draftPlan, draftPlan);
@@ -345,6 +401,7 @@ async function generateAndPersistBriefing(
       `UPDATE daily_briefings
        SET status = 'delivered', weather_json = ?, news_json = ?, trends_json = ?,
            local_events_json = ?, summary_ko = ?, recommendations_ko_json = ?,
+           tomorrow_notes_ko_json = ?,
            context_snapshot_json = ?, draft_plan_json = ?, current_plan_json = ?,
            final_plan_json = NULL, plan_diff_json = ?, finalized_at = NULL, updated_at = ?
        WHERE briefing_date = ?`
@@ -355,6 +412,7 @@ async function generateAndPersistBriefing(
       JSON.stringify(localEvents),
       summaryKo,
       JSON.stringify(recommendationsKo),
+      JSON.stringify(tomorrowNotesKo),
       JSON.stringify(contextSnapshot),
       JSON.stringify(draftPlan),
       JSON.stringify(draftPlan),
@@ -376,11 +434,11 @@ async function generateAndPersistBriefing(
     const insertRes = db.prepare(
       `INSERT OR IGNORE INTO daily_briefings (
         id, briefing_date, status, weather_json, news_json, trends_json, local_events_json,
-        summary_ko, recommendations_ko_json,
+        summary_ko, recommendations_ko_json, tomorrow_notes_ko_json,
         context_snapshot_json, draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
         first_opened_at, last_opened_at, open_count, finalized_at, rating, evaluation_memo, evaluated_at,
         created_at, updated_at
-      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
+      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
     ).run(
       dateStr,
       dateStr,
@@ -390,6 +448,7 @@ async function generateAndPersistBriefing(
       JSON.stringify(localEvents),
       summaryKo,
       JSON.stringify(recommendationsKo),
+      JSON.stringify(tomorrowNotesKo),
       JSON.stringify(contextSnapshot),
       JSON.stringify(draftPlan),
       JSON.stringify(draftPlan),
