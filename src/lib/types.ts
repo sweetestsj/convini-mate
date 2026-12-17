@@ -184,7 +184,7 @@ export interface LocalEventItem {
 export interface TrendingItem {
   titleKo: string;
   summaryKo: string;
-  tagKo: "신상" | "유행간식" | "연예인·방송" | "인기음료";
+  tagKo: "신상" | "캐릭터·굿즈" | "온라인화제" | "유행간식" | "연예인·방송" | "인기음료";
   sourceName: string;
   link?: string;
   publishedAt: string;
@@ -201,6 +201,7 @@ export interface DailyBriefing {
   local_events: LocalEventItem[];
   summary_ko: string;
   recommendations_ko: string[];
+  tomorrow_notes_ko: string[];
   context_snapshot: Array<{
     id: number;
     category: MemoryCategory;

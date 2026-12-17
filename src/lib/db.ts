@@ -179,6 +179,9 @@ function initSchema(db: DatabaseSync) {
   if (!colNames.has("local_events_json")) {
     db.exec("ALTER TABLE daily_briefings ADD COLUMN local_events_json TEXT;");
   }
+  if (!colNames.has("tomorrow_notes_ko_json")) {
+    db.exec("ALTER TABLE daily_briefings ADD COLUMN tomorrow_notes_ko_json TEXT;");
+  }
 }
 
 function migrateStoreLocationToWiryeGwell(db: DatabaseSync) {
@@ -695,6 +698,7 @@ interface BriefingRow {
   local_events_json?: string | null;
   summary_ko: string;
   recommendations_ko_json?: string | null;
+  tomorrow_notes_ko_json?: string | null;
   context_snapshot_json: string;
   draft_plan_json: string;
   current_plan_json: string;
@@ -726,6 +730,9 @@ function mapBriefingRow(row: BriefingRow): DailyBriefing {
     summary_ko: row.summary_ko,
     recommendations_ko: row.recommendations_ko_json
       ? JSON.parse(row.recommendations_ko_json)
+      : [],
+    tomorrow_notes_ko: row.tomorrow_notes_ko_json
+      ? JSON.parse(row.tomorrow_notes_ko_json)
       : [],
     context_snapshot: JSON.parse(row.context_snapshot_json),
     draft_plan: JSON.parse(row.draft_plan_json),

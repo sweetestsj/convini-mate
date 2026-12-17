@@ -339,6 +339,43 @@ export function TodayBriefingClient() {
           </div>
         )}
 
+        {briefing.tomorrow_notes_ko && briefing.tomorrow_notes_ko.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+            <h3 style={{ fontSize: 18, fontWeight: 700, color: "var(--owner-ink)" }}>
+              내일 발주 참고사항
+              {briefing.weather.days[1]?.date
+                ? ` · ${formatKoreanDate(briefing.weather.days[1].date)}`
+                : ""}
+            </h3>
+            <ul
+              style={{
+                listStyle: "none",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                padding: 0,
+              }}
+            >
+              {briefing.tomorrow_notes_ko.map((note, idx) => (
+                <li
+                  key={idx}
+                  style={{
+                    background: "var(--owner-green-soft)",
+                    borderRadius: 12,
+                    padding: "12px 14px",
+                    fontSize: 16,
+                    lineHeight: 1.6,
+                    color: "var(--owner-ink)",
+                    wordBreak: "keep-all",
+                  }}
+                >
+                  • {note}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div className="owner-memory-badge">
           <Sparkles size={15} />
           <span>우리 매장 지난 기억 {briefing.context_snapshot.length}건 반영됨</span>
@@ -471,20 +508,20 @@ export function TodayBriefingClient() {
         </section>
       )}
 
-      {/* Trending Snacks / Food / Celebrity Collabs */}
+      {/* Trending Characters / Viral Items / Snacks / Celebrity Collabs */}
       {briefing.trends.length > 0 && (
-        <section className="owner-card" aria-label="요즘 뜨는 유행 신상 소식">
+        <section className="owner-card" aria-label="요즘 뜨는 캐릭터와 인기 신상 소식">
           <h2 className="owner-card-title">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               <Flame size={22} color="var(--owner-red)" />
-              요즘 뜨는 간식·신상 소식
+              요즘 뜨는 캐릭터·인기 신상 소식
             </span>
           </h2>
           <p className="plan-reason">
-            최근 편의점에서 손님들이 많이 찾는 유행 상품과 방송·연예인 협업 소식입니다.
+            최근 손님들이 많이 찾는 인기 캐릭터·온라인 화제 상품과 편의점 신상 소식입니다.
           </p>
           <div className="news-list">
-            {briefing.trends.slice(0, 4).map((trend, idx) => {
+            {briefing.trends.slice(0, 6).map((trend, idx) => {
               const inner = (
                 <>
                   <span className="news-tag">{trend.tagKo}</span>
