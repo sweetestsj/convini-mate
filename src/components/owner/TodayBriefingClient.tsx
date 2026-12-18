@@ -16,7 +16,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { formatKoreanDate, formatRelativeKoreanEventDate, RATING_LABELS_KO } from "@/lib/date";
-import type { CopilotMessage, DailyBriefing } from "@/lib/types";
+import type { CopilotMessage, DailyBriefing, NewsSectionKo } from "@/lib/types";
+
+const NEWS_TABS_KO: NewsSectionKo[] = ["위례·지역이슈", "편의점·본사", "사회 이슈"];
 
 const QUICK_PROMPTS_KO = [
   "오늘 꼭 더 챙길 간식 뭐야?",
@@ -70,6 +72,7 @@ export function TodayBriefingClient() {
   const [memo, setMemo] = useState("");
   const [savingEval, setSavingEval] = useState(false);
   const [toastKo, setToastKo] = useState<string | null>(null);
+  const [activeNewsTab, setActiveNewsTab] = useState<NewsSectionKo>("위례·지역이슈");
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -404,30 +407,112 @@ export function TodayBriefingClient() {
           ))}
         </div>
 
+        {briefing.weather.hourly && briefing.weather.hourly.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: "var(--owner-ink-muted)" }}>
+              오늘 시간대별 날씨
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+                gap: 6,
+              }}
+            >
+              {briefing.weather.hourly.map((slot) => (
+                <div
+                  key={slot.hourKo}
+                  style={{
+                    background: "var(--owner-surface-soft)",
+                    borderRadius: 10,
+                    padding: "8px 4px",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 2,
+                    textAlign: "center",
+                  }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--owner-ink-muted)" }}>
+                    {slot.hourKo}
+                  </span>
+                  <span style={{ fontSize: 16, fontWeight: 800, color: "var(--owner-ink)" }}>
+                    {slot.temp}°
+                  </span>
+                  <span style={{ fontSize: 12, color: "var(--owner-ink-muted)" }}>
+                    {slot.conditionKo}
+                  </span>
+                  <span style={{ fontSize: 11, color: "var(--owner-green-dark)", fontWeight: 600 }}>
+                    비 {slot.precipProb}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="air-row">
           <span>오늘 미세먼지</span>
           <span className={`air-grade ${getAirClass(briefing.weather.airQuality.gradeKo)}`}>
             {briefing.weather.airQuality.gradeKo}
           </span>
         </div>
+      </section>
 
-        {briefing.news.length > 0 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 16,
-                fontWeight: 700,
-                color: "var(--owner-ink-muted)",
-              }}
-            >
-              <Newspaper size={18} />
-              <span>최근 위례 동네 소식</span>
-            </div>
-            <div className="news-list">
-              {briefing.news.slice(0, 3).map((item, idx) => (
+      {/* Categorized Tabbed News Digest (위례·지역이슈 / 편의점·본사 / 사회 이슈) */}
+      {briefing.news.length > 0 && (
+        <section className="owner-card" aria-label="오늘의 주요 소식">
+          <h2 className="owner-card-title">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Newspaper size={22} color="var(--owner-green)" />
+              오늘의 주요 소식
+            </span>
+          </h2>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="tablist">
+            {NEWS_TABS_KO.map((tab) => {
+              const count = briefing.news.filter(
+                (item) => (item.sectionKo ?? "위례·지역이슈") === tab
+              ).length;
+              const selected = activeNewsTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveNewsTab(tab)}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 999,
+                    border: selected
+                      ? "1.5px solid var(--owner-green)"
+                      : "1px solid var(--owner-border)",
+                    background: selected ? "var(--owner-green)" : "var(--owner-surface-soft)",
+                    color: selected ? "#ffffff" : "var(--owner-ink)",
+                    fontSize: 15,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {tab} {count > 0 ? `(${count})` : ""}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="news-list">
+            {(() => {
+              const filtered = briefing.news.filter(
+                (item) => (item.sectionKo ?? "위례·지역이슈") === activeNewsTab
+              );
+              if (filtered.length === 0) {
+                return (
+                  <p className="plan-reason" style={{ padding: "8px 4px" }}>
+                    최근 며칠 사이 새로 올라온 관련 소식이 없습니다.
+                  </p>
+                );
+              }
+              return filtered.slice(0, 4).map((item, idx) => (
                 <a
                   key={`${item.title}-${idx}`}
                   href={item.link}
@@ -438,11 +523,11 @@ export function TodayBriefingClient() {
                   <span className="news-tag">{item.impactTagKo}</span>
                   <span className="news-title">{item.title}</span>
                 </a>
-              ))}
-            </div>
+              ));
+            })()}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* Upcoming Local Events (Schools, Library, Starfield, Parks, Neighborhood) */}
       {briefing.local_events && briefing.local_events.length > 0 && (

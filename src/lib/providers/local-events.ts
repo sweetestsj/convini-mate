@@ -1,5 +1,6 @@
 import { listUpcomingLocalEvents, upsertLocalEvent } from "../db";
 import type { LocalEventCategoryKo, LocalEventItem } from "../types";
+import { buildCalendarRetailEvents } from "./calendar-events";
 import { containsEnglishLetters, DEFAULT_GEMINI_MODEL, sanitizeKoreanCopy } from "./llm";
 import { fetchNeisSchoolEvents } from "./neis";
 
@@ -62,17 +63,50 @@ export function buildLibraryClosureEvents(
   return out;
 }
 
+/**
+ * Deterministic rule for 이마트 트레이더스 위례점 (스타필드시티 위례 내, 도보 2분):
+ * Regularly closed on the 2nd and 4th Wednesday of every month (매월 2, 4째주 수요일 휴무).
+ */
+export function buildTradersClosureEvents(
+  baseDateStr: string,
+  daysAhead = 4
+): Omit<LocalEventItem, "id" | "created_at">[] {
+  const out: Omit<LocalEventItem, "id" | "created_at">[] = [];
+  for (let i = 0; i <= daysAhead; i++) {
+    const dateStr = addDaysToDateStr(baseDateStr, i);
+    if (getDayOfWeekFromDateStr(dateStr) !== 3) continue; // 3 = Wednesday
+    const dayOfMonth = Number(dateStr.slice(8, 10));
+    const nthWednesday = Math.ceil(dayOfMonth / 7);
+    if (nthWednesday === 2 || nthWednesday === 4) {
+      out.push({
+        event_date: dateStr,
+        end_date: null,
+        category_ko: "스타필드",
+        place_ko: "이마트 트레이더스 위례점",
+        title_ko: "정기 휴무일 (둘째·넷째 수요일)",
+        summary_ko:
+          "인근 대형마트 휴무일로 생수·음료·간식·주류·간편식 대체 구매 손님이 평소보다 크게 늘 수 있습니다.",
+        priority: 1,
+        source_type: "traders_rule",
+        link: null,
+      });
+    }
+  }
+  return out;
+}
+
 const VALID_CATEGORIES = new Set<LocalEventCategoryKo>([
   "학교",
   "도서관",
   "스타필드",
   "공원·하남시",
+  "기념일",
   "동네행사",
 ]);
 
 function inferPriorityForVenue(category: LocalEventCategoryKo, placeKo: string): 1 | 2 | 3 {
-  if (category === "스타필드" || category === "도서관") return 1;
-  if (/위례중|위례고|위례초|지웰|스타필드|위례도서관/.test(placeKo)) return 1;
+  if (category === "스타필드" || category === "도서관" || category === "기념일") return 1;
+  if (/위례중|위례고|위례초|지웰|스타필드|트레이더스|위례도서관/.test(placeKo)) return 1;
   if (category === "공원·하남시" || category === "학교") return 2;
   return 3;
 }
@@ -95,13 +129,13 @@ async function fetchGeminiGroundedLocalEvents(
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const prompt = [
-    `경기도 하남시 위례대로 220-1(학암동 위례 지웰푸르지오) 주변에서 ${fromDate}부터 ${toDate} 사이에 실제로 예정된 행사·프로그램 일정을 Google 검색으로 찾아 최대 5건만 정리해 주세요.`,
+    `경기도 하남시 위례대로 220-1(학암동 위례 지웰푸르지오) 주변에서 ${fromDate}부터 ${toDate} 사이에 실제로 예정된 공개 행사·프로그램 일정을 Google 검색으로 찾아 최대 5건만 정리해 주세요.`,
     "우선 검색 대상 (매장 근접도 순):",
-    "1순위 (도보 2~3분): 스타필드시티 위례 팝업·어린이·주말 이벤트, 하남시 위례도서관 독서·문화프로그램·강좌",
+    "1순위 (도보 2~3분): 스타필드시티 위례 주관 행사·팝업스토어·어린이 공연·주말 이벤트·문화센터 특강, 하남시 위례도서관 독서·문화프로그램·강좌",
     "2순위 (인근 공원·지자체): 하남시 위례동·위례근린공원·장지천 수변공원·휴먼링 버스킹·축제·문화행사",
     "3순위 (동네행사): 학암동·위례 아파트 단지 플리마켓·장터·주민행사",
     "규칙:",
-    `- 날짜(event_date)가 ${fromDate} ~ ${toDate} 사이에 확인된 일정만 포함하고, 확실한 일정이 없으면 빈 배열 []을 반환하세요. 추측이나 지어낸 일정은 절대 금지입니다.`,
+    `- 날짜(event_date)가 ${fromDate} ~ ${toDate} 사이에 확인된 공개 일정만 포함하고, 확실한 일정이 없으면 빈 배열 []을 반환하세요. 추측이나 지어낸 일정은 절대 금지입니다.`,
     "- 모든 한국어 텍스트(place_ko, title_ko, summary_ko)에는 영어 알파벳(A-Z, a-z)을 단 한 글자도 쓰지 마세요.",
     "- summary_ko는 편의점 발주에 참고할 수 있도록 1문장으로 간결하게 작성하세요.",
     '반드시 다음 JSON 배열 형식으로만 응답하세요: [{"event_date":"YYYY-MM-DD","category_ko":"스타필드|도서관|공원·하남시|동네행사|학교","place_ko":"...","title_ko":"...","summary_ko":"..."}]',
@@ -163,7 +197,7 @@ async function fetchGeminiGroundedLocalEvents(
         item.category_ko as LocalEventCategoryKo
       )
         ? (item.category_ko as LocalEventCategoryKo)
-        : /스타필드/.test(placeKo)
+        : /스타필드|트레이더스/.test(placeKo)
         ? "스타필드"
         : /도서관/.test(placeKo)
         ? "도서관"
@@ -221,8 +255,9 @@ export function sortAndPrioritizeLocalEvents(
 
 /**
  * Fetch upcoming 7-day local events from NEIS (exact school calendars),
- * deterministic library closure rules, and daily-cached Gemini Search Grounding,
- * persist into SQLite local_events, and merge with owner_chat / admin events.
+ * deterministic library/Traders closure & Korean holiday/retail calendar rules,
+ * and daily-cached Gemini Search Grounding, persist into SQLite local_events,
+ * and merge with owner_chat / admin events.
  */
 export async function fetchAndMergeUpcomingLocalEvents(
   baseDateStr: string,
@@ -237,6 +272,8 @@ export async function fetchAndMergeUpcomingLocalEvents(
   );
 
   const libraryEvents = buildLibraryClosureEvents(baseDateStr, 3);
+  const tradersEvents = buildTradersClosureEvents(baseDateStr, 4);
+  const calendarEvents = buildCalendarRetailEvents(baseDateStr, 7);
 
   const [neisEvents, geminiEvents] = await Promise.all([
     fetchNeisSchoolEvents(baseDateStr, toDate),
@@ -245,7 +282,13 @@ export async function fetchAndMergeUpcomingLocalEvents(
       : fetchGeminiGroundedLocalEvents(baseDateStr, toDate),
   ]);
 
-  for (const ev of [...libraryEvents, ...neisEvents, ...geminiEvents]) {
+  for (const ev of [
+    ...libraryEvents,
+    ...tradersEvents,
+    ...calendarEvents,
+    ...neisEvents,
+    ...geminiEvents,
+  ]) {
     try {
       upsertLocalEvent(ev);
     } catch {

@@ -180,4 +180,57 @@ describe("Hyper-local venue rules, sorting, chat extraction & DB persistence", (
       assert.equal(containsEnglishLetters(note), false);
     }
   });
+
+  it("detects 이마트 트레이더스 위례점 2nd and 4th Wednesday closures deterministically", async () => {
+    const { buildTradersClosureEvents } = await import("../src/lib/providers/local-events");
+    // Dec 2026: Wednesdays are Dec 2 (1st), Dec 9 (2nd), Dec 16 (3rd), Dec 23 (4th), Dec 30 (5th)
+    const hit2nd = buildTradersClosureEvents("2026-12-07", 4);
+    assert.equal(hit2nd.length, 1);
+    assert.equal(hit2nd[0].event_date, "2026-12-09");
+    assert.equal(hit2nd[0].source_type, "traders_rule");
+    assert.equal(hit2nd[0].priority, 1);
+
+    const miss3rd = buildTradersClosureEvents("2026-12-14", 4);
+    assert.equal(miss3rd.length, 0);
+
+    const hit4th = buildTradersClosureEvents("2026-12-21", 4);
+    assert.equal(hit4th.length, 1);
+    assert.equal(hit4th[0].event_date, "2026-12-23");
+  });
+
+  it("generates deterministic Korean holiday & convenience-store retail event alerts 7 days ahead", async () => {
+    const { buildCalendarRetailEvents } = await import("../src/lib/providers/calendar-events");
+    const decEvents = buildCalendarRetailEvents("2026-12-18", 7);
+    assert.ok(decEvents.some((e) => e.event_date === "2026-12-24" && e.title_ko.includes("크리스마스")));
+    assert.ok(decEvents.some((e) => e.event_date === "2026-12-25" && e.title_ko.includes("성탄절")));
+    for (const ev of decEvents) {
+      assert.equal(ev.category_ko, "기념일");
+      assert.equal(containsEnglishLetters(ev.title_ko), false);
+      assert.equal(containsEnglishLetters(ev.summary_ko), false);
+    }
+  });
+
+  it("extracts today's 5 key hourly weather slots in pure Korean", async () => {
+    const { extractKeyHourlySlots } = await import("../src/lib/providers/weather");
+    const slots = extractKeyHourlySlots("2026-12-18", {
+      time: [
+        "2026-12-18T09:00",
+        "2026-12-18T12:00",
+        "2026-12-18T15:00",
+        "2026-12-18T18:00",
+        "2026-12-18T21:00",
+      ],
+      temperature_2m: [-1.2, 3.6, 5.4, 2.1, -0.8],
+      precipitation_probability: [10, 20, 60, 40, 10],
+      weather_code: [0, 2, 61, 3, 0],
+    });
+    assert.equal(slots.length, 5);
+    assert.equal(slots[0].hourKo, "오전 9시");
+    assert.equal(slots[2].conditionKo, "비");
+    assert.equal(slots[2].precipProb, 60);
+    for (const s of slots) {
+      assert.equal(containsEnglishLetters(s.hourKo), false);
+      assert.equal(containsEnglishLetters(s.conditionKo), false);
+    }
+  });
 });

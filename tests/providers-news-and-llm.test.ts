@@ -37,6 +37,38 @@ describe("providers/news freshness", () => {
     assert.equal(fresh[0].title, "위례동 초등학교 학예회 교통 안내");
     assert.equal(fresh[1].title, "위례중앙광장 이번 주 주민 행사 안내");
   });
+
+  it("classifies local civic issues and sanitizes HQ/industry news into pure Korean", () => {
+    const civicXml = `
+      <rss><channel>
+        <item>
+          <title>하남시 위례동 종량제 쓰레기봉투 수급 점검 안내 - 하남소식</title>
+          <link>https://example.com/civic</link>
+          <pubDate>Thu, 17 Dec 2026 09:00:00 GMT</pubDate>
+          <source>하남소식</source>
+        </item>
+      </channel></rss>
+    `;
+    const civicItems = parseGoogleNewsRss(civicXml, "위례·지역이슈");
+    assert.equal(civicItems.length, 1);
+    assert.equal(civicItems[0].impactTagKo, "지역이슈");
+    assert.equal(civicItems[0].sectionKo, "위례·지역이슈");
+
+    const hqXml = `
+      <rss><channel>
+        <item>
+          <title>GS리테일 GS25 겨울 간편식 PB 신상품 확대 - 경제뉴스</title>
+          <link>https://example.com/hq</link>
+          <pubDate>Thu, 17 Dec 2026 09:00:00 GMT</pubDate>
+          <source>경제뉴스</source>
+        </item>
+      </channel></rss>
+    `;
+    const hqItems = parseGoogleNewsRss(hqXml, "편의점·본사");
+    assert.equal(hqItems.length, 1);
+    assert.equal(hqItems[0].impactTagKo, "본사·업계");
+    assert.equal(containsEnglishLetters(hqItems[0].title), false);
+  });
 });
 
 describe("providers/llm Korean sanitizer", () => {
