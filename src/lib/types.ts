@@ -26,22 +26,40 @@ export interface AirQualityInfo {
   source: string;
 }
 
+export interface HourlyWeatherSlot {
+  hourKo: string; // 오전 9시, 낮 12시, 오후 3시, 오후 6시, 밤 9시
+  temp: number;
+  precipProb: number; // %
+  conditionKo: string;
+}
+
 export interface WeatherBundle {
   locationKo: string;
   locationEn: string;
   fetchedAt: string;
   source: string;
   days: DailyWeatherDay[];
+  hourly?: HourlyWeatherSlot[];
   airQuality: AirQualityInfo;
 }
+
+export type NewsSectionKo = "위례·지역이슈" | "편의점·본사" | "사회 이슈";
 
 export interface LocalNewsItem {
   title: string;
   link: string;
   publishedAt: string;
   sourceName: string;
-  impactTagKo: "행사" | "학교" | "날씨" | "동네소식";
-  impactTagEn: "event" | "school" | "weather" | "local";
+  sectionKo?: NewsSectionKo;
+  impactTagKo:
+    | "행사"
+    | "학교"
+    | "날씨"
+    | "동네소식"
+    | "지역이슈"
+    | "본사·업계"
+    | "사회이슈";
+  impactTagEn: "event" | "school" | "weather" | "local" | "civic" | "industry" | "society";
 }
 
 export interface OrderPlanItem {
@@ -158,11 +176,14 @@ export type LocalEventCategoryKo =
   | "도서관"
   | "스타필드"
   | "공원·하남시"
+  | "기념일"
   | "동네행사";
 
 export type LocalEventSourceType =
   | "neis"
   | "library_rule"
+  | "traders_rule"
+  | "calendar_rule"
   | "gemini_search"
   | "owner_chat"
   | "admin";

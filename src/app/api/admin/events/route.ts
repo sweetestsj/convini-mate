@@ -11,6 +11,7 @@ const VALID_CATEGORIES = new Set<LocalEventCategoryKo>([
   "도서관",
   "스타필드",
   "공원·하남시",
+  "기념일",
   "동네행사",
 ]);
 

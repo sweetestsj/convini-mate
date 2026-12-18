@@ -1,5 +1,10 @@
 import { getKstDateString, nowIso } from "../date";
-import type { AirQualityInfo, DailyWeatherDay, WeatherBundle } from "../types";
+import type {
+  AirQualityInfo,
+  DailyWeatherDay,
+  HourlyWeatherSlot,
+  WeatherBundle,
+} from "../types";
 
 export const WIRYE_PLAZA_COORDS = {
   lat: 37.4814,
@@ -13,6 +18,14 @@ export interface WeatherProvider {
   fetchForecast(lat: number, lon: number): Promise<WeatherBundle>;
 }
 
+const KEY_HOURS: Array<{ hh: string; labelKo: string }> = [
+  { hh: "09", labelKo: "오전 9시" },
+  { hh: "12", labelKo: "낮 12시" },
+  { hh: "15", labelKo: "오후 3시" },
+  { hh: "18", labelKo: "오후 6시" },
+  { hh: "21", labelKo: "밤 9시" },
+];
+
 function interpretWmoCode(code: number): { ko: string; en: string } {
   if (code === 0) return { ko: "맑음", en: "Clear sky" };
   if (code <= 3) return { ko: "구름 조금", en: "Partly cloudy" };
@@ -23,6 +36,35 @@ function interpretWmoCode(code: number): { ko: string; en: string } {
   if (code <= 82) return { ko: "소나기", en: "Rain showers" };
   if (code <= 86) return { ko: "눈보라", en: "Snow showers" };
   return { ko: "천둥번개", en: "Thunderstorm" };
+}
+
+export function extractKeyHourlySlots(
+  todayDate: string,
+  hourly?: {
+    time?: string[];
+    temperature_2m?: number[];
+    precipitation_probability?: number[];
+    weather_code?: number[];
+  }
+): HourlyWeatherSlot[] {
+  if (!hourly?.time?.length) return [];
+
+  const indexByTime = new Map<string, number>();
+  hourly.time.forEach((t, idx) => indexByTime.set(t, idx));
+
+  const slots: HourlyWeatherSlot[] = [];
+  for (const h of KEY_HOURS) {
+    const idx = indexByTime.get(`${todayDate}T${h.hh}:00`);
+    if (idx === undefined) continue;
+    const code = hourly.weather_code?.[idx] ?? 0;
+    slots.push({
+      hourKo: h.labelKo,
+      temp: Math.round(hourly.temperature_2m?.[idx] ?? 0),
+      precipProb: Math.round(hourly.precipitation_probability?.[idx] ?? 0),
+      conditionKo: interpretWmoCode(code).ko,
+    });
+  }
+  return slots;
 }
 
 function classifyKoreanAirQuality(pm10: number, pm25: number): Pick<AirQualityInfo, "gradeKo" | "gradeEn"> {
@@ -76,6 +118,13 @@ function buildFallbackWeather(): WeatherBundle {
         conditionEn: "Clear sky",
       },
     ],
+    hourly: [
+      { hourKo: "오전 9시", temp: 1, precipProb: 10, conditionKo: "구름 조금" },
+      { hourKo: "낮 12시", temp: 5, precipProb: 15, conditionKo: "구름 조금" },
+      { hourKo: "오후 3시", temp: 7, precipProb: 20, conditionKo: "구름 조금" },
+      { hourKo: "오후 6시", temp: 4, precipProb: 20, conditionKo: "맑음" },
+      { hourKo: "밤 9시", temp: 1, precipProb: 10, conditionKo: "맑음" },
+    ],
     airQuality: {
       pm10: 42,
       pm25: 22,
@@ -93,6 +142,7 @@ export class OpenMeteoWeatherProvider implements WeatherProvider {
     const forecastUrl =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max` +
+      `&hourly=temperature_2m,precipitation_probability,weather_code` +
       `&timezone=Asia%2FSeoul&forecast_days=3`;
 
     const airUrl =
@@ -122,6 +172,12 @@ export class OpenMeteoWeatherProvider implements WeatherProvider {
           precipitation_sum: number[];
           precipitation_probability_max: number[];
         };
+        hourly?: {
+          time: string[];
+          temperature_2m: number[];
+          precipitation_probability: number[];
+          weather_code: number[];
+        };
       };
 
       const daily = forecastData.daily;
@@ -145,6 +201,8 @@ export class OpenMeteoWeatherProvider implements WeatherProvider {
           conditionEn: cond.en,
         };
       });
+
+      const hourlySlots = extractKeyHourlySlots(days[0]?.date ?? getKstDateString(0), forecastData.hourly);
 
       let airQuality: AirQualityInfo = {
         pm10: 38,
@@ -175,6 +233,7 @@ export class OpenMeteoWeatherProvider implements WeatherProvider {
         fetchedAt: nowIso(),
         source: "open-meteo",
         days,
+        hourly: hourlySlots,
         airQuality,
       };
     } catch {
