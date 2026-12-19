@@ -17,6 +17,7 @@ import {
   NEIGHBORHOOD_REF_KO,
   SAFETY_GUIDES_KO,
 } from "@/lib/store-guide-data";
+import { OwnerLegalFooter } from "./OwnerLegalFooter";
 
 export function StoreGuideClient() {
   const todayStr = getKstDateString(0);
@@ -319,6 +320,8 @@ export function StoreGuideClient() {
           </div>
         )}
       </section>
+
+      <OwnerLegalFooter />
     </div>
   );
 }

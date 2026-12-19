@@ -156,6 +156,14 @@ function initSchema(db: DatabaseSync) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_local_events_date ON local_events (event_date, priority, id);
+
+    CREATE TABLE IF NOT EXISTS terms_consents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      store_id TEXT NOT NULL DEFAULT 'wirye-gwell',
+      terms_version TEXT NOT NULL,
+      accepted_at TEXT NOT NULL,
+      user_agent TEXT
+    );
   `);
 
   // Idempotent migration for existing databases
@@ -1129,5 +1137,47 @@ export function deleteLocalEvent(id: number): boolean {
   const db = getDb();
   const res = db.prepare("DELETE FROM local_events WHERE id = ?").run(id);
   return Number(res.changes) > 0;
+}
+
+export function recordTermsConsent(params: {
+  storeId?: string;
+  termsVersion: string;
+  userAgent?: string | null;
+}): { id: number; store_id: string; terms_version: string; accepted_at: string } {
+  const db = getDb();
+  const ts = nowIso();
+  const storeId = params.storeId || "wirye-gwell";
+  const res = db
+    .prepare(
+      `INSERT INTO terms_consents (store_id, terms_version, accepted_at, user_agent)
+       VALUES (?, ?, ?, ?)`
+    )
+    .run(storeId, params.termsVersion, ts, params.userAgent ?? null);
+
+  return {
+    id: Number(res.lastInsertRowid),
+    store_id: storeId,
+    terms_version: params.termsVersion,
+    accepted_at: ts,
+  };
+}
+
+export function listTermsConsents(limit = 30): Array<{
+  id: number;
+  store_id: string;
+  terms_version: string;
+  accepted_at: string;
+  user_agent: string | null;
+}> {
+  const db = getDb();
+  return db
+    .prepare("SELECT * FROM terms_consents ORDER BY id DESC LIMIT ?")
+    .all(limit) as unknown as Array<{
+    id: number;
+    store_id: string;
+    terms_version: string;
+    accepted_at: string;
+    user_agent: string | null;
+  }>;
 }
 
