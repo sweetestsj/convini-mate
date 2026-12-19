@@ -11,11 +11,12 @@ import { detectProductCategory, ingestChatCorrection } from "./memory-ingestor";
 import { computeDeltaPercent, computeDirectionKo, computePlanDiff } from "./plan-diff";
 import { planCopilotTurnWithLlm } from "./providers/llm";
 import { extractDatedEventFromOwnerChat } from "./providers/local-events";
-import type {
-  CopilotMessage,
-  DailyBriefing,
-  OrderPlanItem,
-  PlanDiffEntry,
+import {
+  DEFAULT_STORE_ID,
+  type CopilotMessage,
+  type DailyBriefing,
+  type OrderPlanItem,
+  type PlanDiffEntry,
 } from "./types";
 
 interface CopilotTurnResult {
@@ -70,16 +71,18 @@ export async function processCopilotMessage(params: {
   briefingDate: string;
   message: string;
   inputMode?: "text" | "voice";
+  storeId?: string;
 }): Promise<CopilotTurnResult | null> {
-  const { briefingDate, message, inputMode = "text" } = params;
+  const { briefingDate, message, inputMode = "text", storeId = DEFAULT_STORE_ID } = params;
   const trimmed = message.trim();
   if (!trimmed) return null;
 
-  const existing = getBriefingByDate(briefingDate);
+  const existing = getBriefingByDate(briefingDate, storeId);
   if (!existing) return null;
 
   const ownerMessage = insertCopilotMessage({
     briefingDate,
+    storeId,
     role: "owner",
     content: trimmed,
     inputMode,
@@ -117,7 +120,7 @@ export async function processCopilotMessage(params: {
       weather: existing.weather,
       trends: existing.trends,
       localEvents: existing.local_events,
-      memories: listContextMemories(true),
+      memories: listContextMemories(true, storeId),
     });
 
     if (llmTurn) {
@@ -255,8 +258,8 @@ export async function processCopilotMessage(params: {
   db.prepare(
     `UPDATE daily_briefings
      SET status = ?, current_plan_json = ?, plan_diff_json = ?, updated_at = ?
-     WHERE briefing_date = ?`
-  ).run(nextStatus, JSON.stringify(updatedPlan), JSON.stringify(planDiff), ts, briefingDate);
+     WHERE store_id = ? AND briefing_date = ?`
+  ).run(nextStatus, JSON.stringify(updatedPlan), JSON.stringify(planDiff), ts, storeId, briefingDate);
 
   // Build warm, 100% pure Korean reply
   const replyParts: string[] = [];
@@ -275,7 +278,7 @@ export async function processCopilotMessage(params: {
     const today = existing.weather.days[0];
     const tomorrow = existing.weather.days[1];
     replyParts.push(
-      `오늘 위례 지웰푸르지오 일대는 ${today?.conditionKo ?? "맑음"}(최저 ${today?.tempMin ?? 0}도, 최고 ${today?.tempMax ?? 8}도), 미세먼지 '${existing.weather.airQuality.gradeKo}'입니다.`
+      `오늘 매장 주변 날씨는 ${today?.conditionKo ?? "맑음"}(최저 ${today?.tempMin ?? 0}도, 최고 ${today?.tempMax ?? 8}도), 미세먼지 '${existing.weather.airQuality.gradeKo}'입니다.`
     );
     if (tomorrow) {
       replyParts.push(
@@ -283,9 +286,10 @@ export async function processCopilotMessage(params: {
       );
     }
   } else if (/기억|기록|지난/.test(trimmed)) {
-    const activeMems = listContextMemories(true).slice(0, 3);
+    const allMems = listContextMemories(true, storeId);
+    const activeMems = allMems.slice(0, 3);
     replyParts.push(
-      `현재 우리 매장 맞춤 기억 ${listContextMemories(true).length}건을 참고하고 있습니다. 대표적으로 "${activeMems[0]?.rule_ko ?? "학원가 오후 수요 반영"}" 등이 반영되어 있습니다.`
+      `현재 우리 매장 맞춤 기억 ${allMems.length}건을 참고하고 있습니다. 대표적으로 "${activeMems[0]?.rule_ko ?? "학원가 오후 수요 반영"}" 등이 반영되어 있습니다.`
     );
   } else {
     replyParts.push(
@@ -301,6 +305,7 @@ export async function processCopilotMessage(params: {
 
   const assistantMessage = insertCopilotMessage({
     briefingDate,
+    storeId,
     role: "assistant",
     content: replyParts.join(" "),
     inputMode: "text",
@@ -311,18 +316,24 @@ export async function processCopilotMessage(params: {
         : null,
   });
 
-  appendStateEvent(briefingDate, "copilot_turn", "owner", {
-    inputMode,
-    engine: copilotEngine,
-    message: trimmed,
-    mutationCount: mutations.length,
-    ingestedMemoryIds: extractedMemories.map((m) => m.id),
-  });
+  appendStateEvent(
+    briefingDate,
+    "copilot_turn",
+    "owner",
+    {
+      inputMode,
+      engine: copilotEngine,
+      message: trimmed,
+      mutationCount: mutations.length,
+      ingestedMemoryIds: extractedMemories.map((m) => m.id),
+    },
+    storeId
+  );
 
   return {
     ownerMessage,
     assistantMessage,
-    briefing: getBriefingByDate(briefingDate)!,
+    briefing: getBriefingByDate(briefingDate, storeId)!,
     mutations,
   };
 }

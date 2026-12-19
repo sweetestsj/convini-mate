@@ -244,9 +244,25 @@ export class OpenMeteoWeatherProvider implements WeatherProvider {
 
 const activeWeatherProvider: WeatherProvider = new OpenMeteoWeatherProvider();
 
+export async function fetchWeatherForCoords(
+  lat: number,
+  lon: number,
+  locationKo?: string,
+  locationEn?: string
+): Promise<WeatherBundle> {
+  const bundle = await activeWeatherProvider.fetchForecast(lat, lon);
+  return {
+    ...bundle,
+    locationKo: locationKo ?? bundle.locationKo,
+    locationEn: locationEn ?? bundle.locationEn,
+  };
+}
+
 export async function fetchWiryeWeather(): Promise<WeatherBundle> {
-  return activeWeatherProvider.fetchForecast(
+  return fetchWeatherForCoords(
     WIRYE_PLAZA_COORDS.lat,
-    WIRYE_PLAZA_COORDS.lon
+    WIRYE_PLAZA_COORDS.lon,
+    WIRYE_PLAZA_COORDS.locationKo,
+    WIRYE_PLAZA_COORDS.locationEn
   );
 }

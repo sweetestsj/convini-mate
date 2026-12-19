@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { evaluateBriefing } from "@/lib/briefing-engine";
-import { requireOwnerOrAdminAuth } from "@/lib/owner-auth";
+import { getRequestedStoreId, requireOwnerOrAdminAuth } from "@/lib/owner-auth";
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ date: string }> }
 ) {
-  const unauthorized = requireOwnerOrAdminAuth(request);
+  const storeId = getRequestedStoreId(request);
+  const unauthorized = requireOwnerOrAdminAuth(request, storeId);
   if (unauthorized) return unauthorized;
 
   try {
@@ -24,6 +25,7 @@ export async function POST(
       briefingDate: date,
       rating: body.rating,
       memo: body.memo ?? "",
+      storeId,
     });
 
     if (!result) {

@@ -14,6 +14,7 @@ const OWNER_COMPONENT_FILES = [
 
 const OWNER_PAGE_FILES = [
   "src/app/page.tsx",
+  "src/app/s/[storeId]/page.tsx",
   "src/app/history/page.tsx",
   "src/app/guide/page.tsx",
   "src/app/terms/page.tsx",

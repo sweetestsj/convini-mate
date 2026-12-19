@@ -7,11 +7,15 @@ import { Lock } from "lucide-react";
 interface OwnerPasscodeGateProps {
   children: React.ReactNode;
   initialUnlocked?: boolean;
+  storeId?: string;
+  storeNameKo?: string;
 }
 
 export function OwnerPasscodeGate({
   children,
   initialUnlocked = false,
+  storeId,
+  storeNameKo = "위례지웰 편의점",
 }: OwnerPasscodeGateProps) {
   const [checked, setChecked] = useState(initialUnlocked);
   const [unlocked, setUnlocked] = useState(initialUnlocked);
@@ -25,7 +29,8 @@ export function OwnerPasscodeGate({
     let active = true;
     async function check() {
       try {
-        const res = await fetch("/api/owner/auth", { cache: "no-store" });
+        const query = storeId ? `?storeId=${encodeURIComponent(storeId)}` : "";
+        const res = await fetch(`/api/owner/auth${query}`, { cache: "no-store" });
         if (!res.ok) return;
         const data = (await res.json()) as { enabled: boolean; authenticated: boolean };
         if (!active) return;
@@ -38,7 +43,7 @@ export function OwnerPasscodeGate({
     return () => {
       active = false;
     };
-  }, [initialUnlocked]);
+  }, [initialUnlocked, storeId]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,7 +60,11 @@ export function OwnerPasscodeGate({
       const res = await fetch("/api/owner/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passcode: cleaned, acceptedTerms: true }),
+        body: JSON.stringify({
+          passcode: cleaned,
+          acceptedTerms: true,
+          ...(storeId ? { storeId } : {}),
+        }),
       });
       if (res.ok) {
         setUnlocked(true);
@@ -103,7 +112,7 @@ export function OwnerPasscodeGate({
               >
                 <Lock size={28} />
               </div>
-              <span className="owner-store-name">위례지웰 편의점</span>
+              <span className="owner-store-name">{storeNameKo}</span>
               <h1 className="owner-date-title" style={{ textAlign: "center" }}>
                 오늘의 발주 안내
               </h1>
