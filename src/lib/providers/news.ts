@@ -19,8 +19,8 @@ function classifyNewsImpact(
   if (sectionKo === "편의점·본사") {
     return { impactTagKo: "본사·업계", impactTagEn: "industry" };
   }
-  if (sectionKo === "사회 이슈") {
-    return { impactTagKo: "사회이슈", impactTagEn: "society" };
+  if (sectionKo === "사회·경제" || sectionKo === "사회 이슈") {
+    return { impactTagKo: "사회·경제", impactTagEn: "society" };
   }
   if (/쓰레기봉투|종량제|범죄|치안|사고|화재|단수|정전|민원|사기|주의보/.test(title)) {
     return { impactTagKo: "지역이슈", impactTagEn: "civic" };
@@ -159,8 +159,8 @@ export class GoogleNewsRssProvider implements LocalNewsProvider {
         4
       ),
       fetchRssQuery(
-        "(한국 물가 OR 생활 물가 OR 소비자 물가 OR 사회 주요 이슈) when:7d",
-        "사회 이슈",
+        "(한국 경제 OR 소비자 물가 OR 생활 물가 OR 소비 심리 OR 금리 OR 사회 주요 이슈) when:7d",
+        "사회·경제",
         4
       ),
     ]);

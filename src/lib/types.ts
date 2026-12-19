@@ -43,7 +43,7 @@ export interface WeatherBundle {
   airQuality: AirQualityInfo;
 }
 
-export type NewsSectionKo = "위례·지역이슈" | "편의점·본사" | "사회 이슈";
+export type NewsSectionKo = "위례·지역이슈" | "편의점·본사" | "사회·경제" | "사회 이슈";
 
 export interface LocalNewsItem {
   title: string;
@@ -58,6 +58,7 @@ export interface LocalNewsItem {
     | "동네소식"
     | "지역이슈"
     | "본사·업계"
+    | "사회·경제"
     | "사회이슈";
   impactTagEn: "event" | "school" | "weather" | "local" | "civic" | "industry" | "society";
 }
@@ -177,6 +178,7 @@ export type LocalEventCategoryKo =
   | "스타필드"
   | "공원·하남시"
   | "기념일"
+  | "경기"
   | "동네행사";
 
 export type LocalEventSourceType =
