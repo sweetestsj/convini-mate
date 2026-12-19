@@ -3,24 +3,27 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getKstDateString, nowIso } from "./date";
 import { computePlanDiff } from "./plan-diff";
-import type {
-  BriefingStatus,
-  ContextMemory,
-  CopilotMessage,
-  DailyBriefing,
-  DeliveryChannel,
-  DeliveryStatus,
-  LocalEventCategoryKo,
-  LocalEventItem,
-  LocalEventSourceType,
-  LocalNewsItem,
-  MemoryCategory,
-  MemorySourceType,
-  OrderPlanItem,
-  StateEvent,
-  StateEventType,
-  SwarmRunReport,
-  WeatherBundle,
+import {
+  DEFAULT_STORE_ID,
+  type BriefingStatus,
+  type ContextMemory,
+  type CopilotMessage,
+  type DailyBriefing,
+  type DeliveryChannel,
+  type DeliveryStatus,
+  type LocalEventCategoryKo,
+  type LocalEventItem,
+  type LocalEventSourceType,
+  type LocalNewsItem,
+  type MemoryCategory,
+  type MemorySourceType,
+  type OrderPlanItem,
+  type StateEvent,
+  type StateEventType,
+  type StorePlanTier,
+  type StoreProfile,
+  type SwarmRunReport,
+  type WeatherBundle,
 } from "./types";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -189,6 +192,103 @@ function initSchema(db: DatabaseSync) {
   }
   if (!colNames.has("tomorrow_notes_ko_json")) {
     db.exec("ALTER TABLE daily_briefings ADD COLUMN tomorrow_notes_ko_json TEXT;");
+  }
+
+  // Multi-tenancy columns on store_profile
+  const storeCols = new Set(
+    (db.prepare("PRAGMA table_info(store_profile)").all() as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  if (!storeCols.has("chain_ko")) {
+    db.exec("ALTER TABLE store_profile ADD COLUMN chain_ko TEXT NOT NULL DEFAULT 'GS25';");
+  }
+  if (!storeCols.has("passcode")) {
+    db.exec("ALTER TABLE store_profile ADD COLUMN passcode TEXT NOT NULL DEFAULT '1247';");
+  }
+  if (!storeCols.has("plan_tier")) {
+    db.exec("ALTER TABLE store_profile ADD COLUMN plan_tier TEXT NOT NULL DEFAULT 'free_forever';");
+  }
+  if (!storeCols.has("news_query_ko")) {
+    db.exec("ALTER TABLE store_profile ADD COLUMN news_query_ko TEXT;");
+  }
+  if (!storeCols.has("active")) {
+    db.exec("ALTER TABLE store_profile ADD COLUMN active INTEGER NOT NULL DEFAULT 1;");
+  }
+
+  // Multi-tenancy store_id column on child tables
+  const addStoreIdIfMissing = (table: string) => {
+    const tCols = new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
+        (c) => c.name
+      )
+    );
+    if (!tCols.has("store_id")) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN store_id TEXT NOT NULL DEFAULT 'wirye-gwell';`);
+    }
+  };
+  addStoreIdIfMissing("copilot_messages");
+  addStoreIdIfMissing("state_events");
+  addStoreIdIfMissing("context_memories");
+  addStoreIdIfMissing("local_events");
+
+  // Rebuild daily_briefings once (preserving 100% of existing rows) to change
+  // UNIQUE(briefing_date) -> UNIQUE(store_id, briefing_date) for true multi-tenancy.
+  if (!colNames.has("store_id")) {
+    db.exec(`
+      BEGIN TRANSACTION;
+      CREATE TABLE daily_briefings_v2 (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL DEFAULT 'wirye-gwell',
+        briefing_date TEXT NOT NULL,
+        status TEXT NOT NULL,
+        weather_json TEXT NOT NULL,
+        news_json TEXT NOT NULL,
+        trends_json TEXT,
+        local_events_json TEXT,
+        summary_ko TEXT NOT NULL,
+        recommendations_ko_json TEXT,
+        tomorrow_notes_ko_json TEXT,
+        context_snapshot_json TEXT NOT NULL,
+        draft_plan_json TEXT NOT NULL,
+        current_plan_json TEXT NOT NULL,
+        final_plan_json TEXT,
+        plan_diff_json TEXT NOT NULL,
+        delivered_at TEXT,
+        delivery_channel TEXT,
+        delivery_status TEXT,
+        first_opened_at TEXT,
+        last_opened_at TEXT,
+        open_count INTEGER NOT NULL DEFAULT 0,
+        finalized_at TEXT,
+        rating INTEGER,
+        evaluation_memo TEXT,
+        evaluated_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(store_id, briefing_date)
+      );
+      INSERT INTO daily_briefings_v2 (
+        id, store_id, briefing_date, status, weather_json, news_json, trends_json, local_events_json,
+        summary_ko, recommendations_ko_json, tomorrow_notes_ko_json, context_snapshot_json,
+        draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
+        delivered_at, delivery_channel, delivery_status,
+        first_opened_at, last_opened_at, open_count, finalized_at,
+        rating, evaluation_memo, evaluated_at, created_at, updated_at
+      )
+      SELECT
+        id, 'wirye-gwell', briefing_date, status, weather_json, news_json, trends_json, local_events_json,
+        summary_ko, recommendations_ko_json, tomorrow_notes_ko_json, context_snapshot_json,
+        draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
+        delivered_at, delivery_channel, delivery_status,
+        first_opened_at, last_opened_at, open_count, finalized_at,
+        rating, evaluation_memo, evaluated_at, created_at, updated_at
+      FROM daily_briefings;
+      DROP TABLE daily_briefings;
+      ALTER TABLE daily_briefings_v2 RENAME TO daily_briefings;
+      CREATE INDEX IF NOT EXISTS idx_briefings_store_date ON daily_briefings (store_id, briefing_date DESC);
+      COMMIT;
+    `);
   }
 }
 
@@ -726,9 +826,10 @@ interface BriefingRow {
   updated_at: string;
 }
 
-function mapBriefingRow(row: BriefingRow): DailyBriefing {
+function mapBriefingRow(row: BriefingRow & { store_id?: string }): DailyBriefing {
   return {
     id: row.id,
+    store_id: row.store_id ?? DEFAULT_STORE_ID,
     briefing_date: row.briefing_date,
     status: row.status,
     weather: JSON.parse(row.weather_json),
@@ -764,19 +865,22 @@ function mapBriefingRow(row: BriefingRow): DailyBriefing {
 
 // ---------- Query Helpers ----------
 
-export function getBriefingByDate(dateStr: string): DailyBriefing | null {
+export function getBriefingByDate(
+  dateStr: string,
+  storeId = DEFAULT_STORE_ID
+): DailyBriefing | null {
   const db = getDb();
   const row = db
-    .prepare("SELECT * FROM daily_briefings WHERE briefing_date = ?")
-    .get(dateStr) as BriefingRow | undefined;
+    .prepare("SELECT * FROM daily_briefings WHERE store_id = ? AND briefing_date = ?")
+    .get(storeId, dateStr) as (BriefingRow & { store_id?: string }) | undefined;
   return row ? mapBriefingRow(row) : null;
 }
 
-export function listBriefings(limit = 30): DailyBriefing[] {
+export function listBriefings(limit = 30, storeId = DEFAULT_STORE_ID): DailyBriefing[] {
   const db = getDb();
   const rows = db
-    .prepare("SELECT * FROM daily_briefings ORDER BY briefing_date DESC LIMIT ?")
-    .all(limit) as unknown as BriefingRow[];
+    .prepare("SELECT * FROM daily_briefings WHERE store_id = ? ORDER BY briefing_date DESC LIMIT ?")
+    .all(storeId, limit) as unknown as Array<BriefingRow & { store_id?: string }>;
   return rows.map(mapBriefingRow);
 }
 
@@ -784,20 +888,21 @@ export function appendStateEvent(
   briefingDate: string,
   eventType: StateEventType,
   actor: StateEvent["actor"],
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  storeId = DEFAULT_STORE_ID
 ): void {
   const db = getDb();
   db.prepare(
-    `INSERT INTO state_events (briefing_date, event_type, actor, payload_json, created_at)
-     VALUES (?, ?, ?, ?, ?)`
-  ).run(briefingDate, eventType, actor, JSON.stringify(payload), nowIso());
+    `INSERT INTO state_events (store_id, briefing_date, event_type, actor, payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(storeId, briefingDate, eventType, actor, JSON.stringify(payload), nowIso());
 }
 
-export function listStateEvents(briefingDate: string): StateEvent[] {
+export function listStateEvents(briefingDate: string, storeId = DEFAULT_STORE_ID): StateEvent[] {
   const db = getDb();
   const rows = db
-    .prepare("SELECT * FROM state_events WHERE briefing_date = ? ORDER BY id ASC")
-    .all(briefingDate) as unknown as Array<{
+    .prepare("SELECT * FROM state_events WHERE store_id = ? AND briefing_date = ? ORDER BY id ASC")
+    .all(storeId, briefingDate) as unknown as Array<{
     id: number;
     briefing_date: string;
     event_type: StateEventType;
@@ -815,11 +920,16 @@ export function listStateEvents(briefingDate: string): StateEvent[] {
   }));
 }
 
-export function listCopilotMessages(briefingDate: string): CopilotMessage[] {
+export function listCopilotMessages(
+  briefingDate: string,
+  storeId = DEFAULT_STORE_ID
+): CopilotMessage[] {
   const db = getDb();
   const rows = db
-    .prepare("SELECT * FROM copilot_messages WHERE briefing_date = ? ORDER BY id ASC")
-    .all(briefingDate) as unknown as Array<{
+    .prepare(
+      "SELECT * FROM copilot_messages WHERE store_id = ? AND briefing_date = ? ORDER BY id ASC"
+    )
+    .all(storeId, briefingDate) as unknown as Array<{
     id: number;
     briefing_date: string;
     role: "owner" | "assistant";
@@ -842,6 +952,7 @@ export function listCopilotMessages(briefingDate: string): CopilotMessage[] {
 }
 
 export function insertCopilotMessage(params: {
+  storeId?: string;
   briefingDate: string;
   role: "owner" | "assistant";
   content: string;
@@ -851,12 +962,14 @@ export function insertCopilotMessage(params: {
 }): CopilotMessage {
   const db = getDb();
   const ts = nowIso();
+  const storeId = params.storeId || DEFAULT_STORE_ID;
   const res = db
     .prepare(
-      `INSERT INTO copilot_messages (briefing_date, role, content, input_mode, plan_mutations_json, extracted_memories_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO copilot_messages (store_id, briefing_date, role, content, input_mode, plan_mutations_json, extracted_memories_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
+      storeId,
       params.briefingDate,
       params.role,
       params.content,
@@ -878,12 +991,15 @@ export function insertCopilotMessage(params: {
   };
 }
 
-export function listContextMemories(onlyActive = false): ContextMemory[] {
+export function listContextMemories(
+  onlyActive = false,
+  storeId = DEFAULT_STORE_ID
+): ContextMemory[] {
   const db = getDb();
   const sql = onlyActive
-    ? "SELECT * FROM context_memories WHERE active = 1 ORDER BY confidence DESC, evidence_count DESC, id DESC"
-    : "SELECT * FROM context_memories ORDER BY active DESC, updated_at DESC, id DESC";
-  return db.prepare(sql).all() as unknown as ContextMemory[];
+    ? "SELECT * FROM context_memories WHERE store_id = ? AND active = 1 ORDER BY confidence DESC, evidence_count DESC, id DESC"
+    : "SELECT * FROM context_memories WHERE store_id = ? ORDER BY active DESC, updated_at DESC, id DESC";
+  return db.prepare(sql).all(storeId) as unknown as ContextMemory[];
 }
 
 export function upsertContextMemory(input: {
@@ -1179,5 +1295,90 @@ export function listTermsConsents(limit = 30): Array<{
     accepted_at: string;
     user_agent: string | null;
   }>;
+}
+
+// ---------- Multi-Tenancy Store Profile Helpers ----------
+
+export function listStores(onlyActive = false): StoreProfile[] {
+  const db = getDb();
+  const sql = onlyActive
+    ? "SELECT * FROM store_profile WHERE active = 1 ORDER BY CASE WHEN id = 'wirye-gwell' THEN 0 ELSE 1 END, id ASC"
+    : "SELECT * FROM store_profile ORDER BY CASE WHEN id = 'wirye-gwell' THEN 0 ELSE 1 END, id ASC";
+  return db.prepare(sql).all() as unknown as StoreProfile[];
+}
+
+export function getStoreById(storeId: string): StoreProfile | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM store_profile WHERE id = ?")
+    .get(storeId) as StoreProfile | undefined;
+  return row ?? null;
+}
+
+export function upsertStoreProfile(input: {
+  id: string;
+  store_name_ko: string;
+  store_name_en?: string;
+  chain_ko?: string;
+  address_ko?: string;
+  lat?: number;
+  lon?: number;
+  cutoff_time_ko?: string;
+  passcode?: string;
+  plan_tier?: StorePlanTier;
+  news_query_ko?: string | null;
+  active?: number;
+}): StoreProfile {
+  const db = getDb();
+  const ts = nowIso();
+  const cleanId = input.id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  if (!cleanId) {
+    throw new Error("Store id must contain alphanumeric characters, underscores, or hyphens");
+  }
+
+  const nameKo = input.store_name_ko.trim();
+  db.prepare(
+    `INSERT INTO store_profile
+      (id, store_name_ko, store_name_en, chain_ko, address_ko, lat, lon, cutoff_time_ko, passcode, plan_tier, news_query_ko, active, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       store_name_ko = excluded.store_name_ko,
+       store_name_en = excluded.store_name_en,
+       chain_ko = excluded.chain_ko,
+       address_ko = excluded.address_ko,
+       lat = excluded.lat,
+       lon = excluded.lon,
+       cutoff_time_ko = excluded.cutoff_time_ko,
+       passcode = excluded.passcode,
+       plan_tier = excluded.plan_tier,
+       news_query_ko = excluded.news_query_ko,
+       active = excluded.active,
+       updated_at = excluded.updated_at`
+  ).run(
+    cleanId,
+    nameKo,
+    input.store_name_en?.trim() || nameKo,
+    input.chain_ko?.trim() || "GS25",
+    input.address_ko?.trim() || nameKo,
+    typeof input.lat === "number" && Number.isFinite(input.lat) ? input.lat : 37.5665,
+    typeof input.lon === "number" && Number.isFinite(input.lon) ? input.lon : 126.978,
+    input.cutoff_time_ko?.trim() || "오전 10시",
+    input.passcode?.trim() || "1247",
+    input.plan_tier ?? "trial",
+    input.news_query_ko?.trim() || null,
+    input.active ?? 1,
+    ts
+  );
+
+  return getStoreById(cleanId)!;
+}
+
+export function deleteStoreProfile(storeId: string): boolean {
+  if (storeId === DEFAULT_STORE_ID) {
+    return false; // Always protect the primary family store
+  }
+  const db = getDb();
+  const res = db.prepare("DELETE FROM store_profile WHERE id = ?").run(storeId);
+  return Number(res.changes) > 0;
 }
 

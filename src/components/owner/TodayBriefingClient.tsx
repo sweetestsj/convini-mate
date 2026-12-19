@@ -68,12 +68,19 @@ interface SpeechRecognitionLike {
 interface TodayBriefingClientProps {
   initialBriefing?: DailyBriefing | null;
   initialMessages?: CopilotMessage[];
+  storeId?: string;
+  storeNameKo?: string;
+  cutoffTimeKo?: string;
 }
 
 export function TodayBriefingClient({
   initialBriefing = null,
   initialMessages = [],
+  storeId,
+  storeNameKo = "위례지웰 편의점",
+  cutoffTimeKo = "오전 10시",
 }: TodayBriefingClientProps) {
+  const storeQuery = storeId ? `storeId=${encodeURIComponent(storeId)}` : "";
   const [briefing, setBriefing] = useState<DailyBriefing | null>(initialBriefing);
   const [messages, setMessages] = useState<CopilotMessage[]>(initialMessages);
   const [loading, setLoading] = useState(!initialBriefing);
@@ -96,7 +103,10 @@ export function TodayBriefingClient({
     let active = true;
     async function load() {
       try {
-        const res = await fetch("/api/briefings/today?trackOpen=1", { cache: "no-store" });
+        const suffix = storeQuery ? `&${storeQuery}` : "";
+        const res = await fetch(`/api/briefings/today?trackOpen=1${suffix}`, {
+          cache: "no-store",
+        });
         if (!res.ok) return;
         const data = (await res.json()) as {
           briefing: DailyBriefing;
@@ -115,7 +125,7 @@ export function TodayBriefingClient({
     return () => {
       active = false;
     };
-  }, []);
+  }, [storeQuery]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -136,7 +146,8 @@ export function TodayBriefingClient({
     setSendingChat(true);
     setChatInput("");
     try {
-      const res = await fetch(`/api/briefings/${briefing.briefing_date}/chat`, {
+      const qs = storeQuery ? `?${storeQuery}` : "";
+      const res = await fetch(`/api/briefings/${briefing.briefing_date}/chat${qs}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, inputMode: mode }),
@@ -205,7 +216,8 @@ export function TodayBriefingClient({
     if (!briefing || finalizing) return;
     setFinalizing(true);
     try {
-      const res = await fetch(`/api/briefings/${briefing.briefing_date}`, {
+      const qs = storeQuery ? `?${storeQuery}` : "";
+      const res = await fetch(`/api/briefings/${briefing.briefing_date}${qs}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "finalize" }),
@@ -224,7 +236,8 @@ export function TodayBriefingClient({
     if (!briefing || !rating || savingEval) return;
     setSavingEval(true);
     try {
-      const res = await fetch(`/api/briefings/${briefing.briefing_date}/evaluate`, {
+      const qs = storeQuery ? `?${storeQuery}` : "";
+      const res = await fetch(`/api/briefings/${briefing.briefing_date}/evaluate${qs}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rating, memo }),
@@ -250,7 +263,8 @@ export function TodayBriefingClient({
 
     setResetting(true);
     try {
-      const res = await fetch("/api/briefings/today/reset", { method: "POST" });
+      const qs = storeQuery ? `?${storeQuery}` : "";
+      const res = await fetch(`/api/briefings/today/reset${qs}`, { method: "POST" });
       if (res.ok) {
         const data = (await res.json()) as {
           briefing: DailyBriefing;
@@ -272,7 +286,7 @@ export function TodayBriefingClient({
     return (
       <div className="owner-container">
         <div className="owner-card">
-          <p className="owner-summary-text">오늘 위례 지웰푸르지오 일대 날씨와 발주 안내를 준비하고 있습니다...</p>
+          <p className="owner-summary-text">오늘 매장 주변 날씨와 발주 안내를 준비하고 있습니다...</p>
         </div>
       </div>
     );
@@ -285,7 +299,7 @@ export function TodayBriefingClient({
       {/* Header */}
       <header className="owner-header">
         <div className="owner-header-top">
-          <span className="owner-store-name">위례지웰 편의점</span>
+          <span className="owner-store-name">{storeNameKo}</span>
           <span className={`owner-status-pill ${statusInfo.cls}`}>
             <CheckCircle2 size={16} />
             {statusInfo.label}
@@ -295,7 +309,7 @@ export function TodayBriefingClient({
         <div className="owner-header-actions">
           <p className="owner-cutoff-note">
             <Clock size={16} />
-            <span>아침 발주 마감: 오전 10시 전까지 확인해 주세요</span>
+            <span>아침 발주 마감: {cutoffTimeKo} 전까지 확인해 주세요</span>
           </p>
           <button
             type="button"

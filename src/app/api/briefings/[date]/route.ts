@@ -9,23 +9,24 @@ import {
   listCopilotMessages,
   listStateEvents,
 } from "@/lib/db";
-import { requireOwnerOrAdminAuth } from "@/lib/owner-auth";
+import { getRequestedStoreId, requireOwnerOrAdminAuth } from "@/lib/owner-auth";
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ date: string }> }
 ) {
-  const unauthorized = requireOwnerOrAdminAuth(request);
+  const storeId = getRequestedStoreId(request);
+  const unauthorized = requireOwnerOrAdminAuth(request, storeId);
   if (unauthorized) return unauthorized;
 
   try {
     const { date } = await context.params;
-    const briefing = getBriefingByDate(date);
+    const briefing = getBriefingByDate(date, storeId);
     if (!briefing) {
       return NextResponse.json({ error: "Briefing not found" }, { status: 404 });
     }
-    const messages = listCopilotMessages(date);
-    const events = listStateEvents(date);
+    const messages = listCopilotMessages(date, storeId);
+    const events = listStateEvents(date, storeId);
     return NextResponse.json({ briefing, messages, events });
   } catch (err) {
     console.error("GET /api/briefings/[date] error:", err);
@@ -37,7 +38,8 @@ export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ date: string }> }
 ) {
-  const unauthorized = requireOwnerOrAdminAuth(request);
+  const storeId = getRequestedStoreId(request);
+  const unauthorized = requireOwnerOrAdminAuth(request, storeId);
   if (unauthorized) return unauthorized;
 
   try {
@@ -49,13 +51,13 @@ export async function PATCH(
     };
 
     if (body.action === "open") {
-      const briefing = markBriefingOpened(date);
+      const briefing = markBriefingOpened(date, storeId);
       if (!briefing) return NextResponse.json({ error: "Briefing not found" }, { status: 404 });
       return NextResponse.json({ briefing });
     }
 
     if (body.action === "finalize") {
-      const result = finalizeBriefing(date);
+      const result = finalizeBriefing(date, storeId);
       if (!result) return NextResponse.json({ error: "Briefing not found" }, { status: 404 });
       return NextResponse.json(result);
     }
@@ -65,6 +67,7 @@ export async function PATCH(
         briefingDate: date,
         itemId: body.itemId,
         newQty: body.newQty,
+        storeId,
       });
       if (!briefing) return NextResponse.json({ error: "Briefing not found" }, { status: 404 });
       return NextResponse.json({ briefing });

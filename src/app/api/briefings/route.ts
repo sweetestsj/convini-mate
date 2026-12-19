@@ -2,15 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { ensureDailyBriefing } from "@/lib/briefing-engine";
 import { getKstDateString } from "@/lib/date";
 import { listBriefings } from "@/lib/db";
-import { requireOwnerOrAdminAuth } from "@/lib/owner-auth";
+import { getRequestedStoreId, requireOwnerOrAdminAuth } from "@/lib/owner-auth";
 
 export async function GET(request: NextRequest) {
-  const unauthorized = requireOwnerOrAdminAuth(request);
+  const storeId = getRequestedStoreId(request);
+  const unauthorized = requireOwnerOrAdminAuth(request, storeId);
   if (unauthorized) return unauthorized;
 
   try {
-    await ensureDailyBriefing(getKstDateString(0), false);
-    const briefings = listBriefings(30);
+    await ensureDailyBriefing(getKstDateString(0), false, storeId);
+    const briefings = listBriefings(30, storeId);
     return NextResponse.json({ briefings });
   } catch (err) {
     console.error("GET /api/briefings error:", err);

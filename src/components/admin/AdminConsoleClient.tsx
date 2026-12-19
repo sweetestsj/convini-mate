@@ -17,21 +17,25 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Store,
   Trash2,
 } from "lucide-react";
-import type {
-  ContextMemory,
-  CopilotMessage,
-  DailyBriefing,
-  DeliveryReceipt,
-  LocalEventCategoryKo,
-  LocalEventItem,
-  MemoryCategory,
-  StateEvent,
-  SwarmRunReport,
+import {
+  DEFAULT_STORE_ID,
+  type ContextMemory,
+  type CopilotMessage,
+  type DailyBriefing,
+  type DeliveryReceipt,
+  type LocalEventCategoryKo,
+  type LocalEventItem,
+  type MemoryCategory,
+  type StateEvent,
+  type StorePlanTier,
+  type StoreProfile,
+  type SwarmRunReport,
 } from "@/lib/types";
 
-type AdminTab = "audit" | "memories" | "events" | "swarm";
+type AdminTab = "audit" | "memories" | "events" | "stores" | "swarm";
 
 interface EpisodeDetail {
   briefing: DailyBriefing;
@@ -129,18 +133,29 @@ export function AdminConsoleClient() {
   const [evPriority, setEvPriority] = useState<1 | 2 | 3>(1);
   const [savingEvent, setSavingEvent] = useState(false);
 
+  // Multi-tenant stores state
+  const [stores, setStores] = useState<StoreProfile[]>([]);
+  const [newStoreId, setNewStoreId] = useState("");
+  const [newStoreNameKo, setNewStoreNameKo] = useState("");
+  const [newStoreChainKo, setNewStoreChainKo] = useState("GS25");
+  const [newStoreLocationKo, setNewStoreLocationKo] = useState("");
+  const [newStorePasscode, setNewStorePasscode] = useState("");
+  const [newStoreTier, setNewStoreTier] = useState<StorePlanTier>("trial");
+  const [savingStore, setSavingStore] = useState(false);
+
   async function refreshAll() {
     try {
-      const [bRes, mRes, eRes, sRes, jRes, stRes] = await Promise.all([
+      const [bRes, mRes, eRes, sRes, jRes, stRes, storesRes] = await Promise.all([
         fetch("/api/briefings", { cache: "no-store" }),
         fetch("/api/admin/memories", { cache: "no-store" }),
         fetch("/api/admin/events", { cache: "no-store" }),
         fetch("/api/admin/swarm-run", { cache: "no-store" }),
         fetch("/api/admin/export-jsonl?preview=1", { cache: "no-store" }),
         fetch("/api/admin/status", { cache: "no-store" }),
+        fetch("/api/admin/stores", { cache: "no-store" }),
       ]);
 
-      if ([mRes, eRes, sRes, jRes, stRes].some((r) => r.status === 401)) {
+      if ([mRes, eRes, sRes, jRes, stRes, storesRes].some((r) => r.status === 401)) {
         setAuthEnabled(true);
         setAuthenticated(false);
         return;
@@ -169,6 +184,10 @@ export function AdminConsoleClient() {
       }
       if (stRes.ok) {
         setRuntimeStatus(await stRes.json());
+      }
+      if (storesRes.ok) {
+        const storesData = (await storesRes.json()) as { stores: StoreProfile[] };
+        setStores(storesData.stores);
       }
     } finally {
       setLoading(false);
@@ -745,6 +764,17 @@ export function AdminConsoleClient() {
           >
             <CalendarDays size={16} />
             <span>Local Events ({localEvents.length})</span>
+          </button>
+          <button
+            type="button"
+            id="admin-tab-stores"
+            role="tab"
+            aria-selected={activeTab === "stores"}
+            className={`admin-tab ${activeTab === "stores" ? "active" : ""}`}
+            onClick={() => setActiveTab("stores")}
+          >
+            <Store size={16} />
+            <span>Stores ({stores.length})</span>
           </button>
           <button
             type="button"
@@ -1553,6 +1583,209 @@ export function AdminConsoleClient() {
                   >
                     <Plus size={15} />
                     <span>{savingEvent ? "Saving..." : "Add Local Event"}</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+        )}
+
+        {activeTab === "stores" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <h2>Multi-Tenant Store Directory</h2>
+                <span style={{ fontSize: 12, color: "#64748b" }}>
+                  Each store gets a dedicated bookmark URL at <code>/s/&lt;storeId&gt;</code> and its own passcode.
+                </span>
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Store ID</th>
+                      <th>Store Name (Korean)</th>
+                      <th>Chain</th>
+                      <th>Tier</th>
+                      <th>Passcode</th>
+                      <th>Bookmark Link</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stores.map((st) => (
+                      <tr key={st.id}>
+                        <td><code>{st.id}</code></td>
+                        <td>
+                          <strong>{st.store_name_ko}</strong>
+                          <div style={{ fontSize: 12, color: "#64748b" }}>{st.address_ko}</div>
+                        </td>
+                        <td>{st.chain_ko}</td>
+                        <td>
+                          <span className="admin-store-tag">{st.plan_tier}</span>
+                        </td>
+                        <td><code>{st.passcode}</code></td>
+                        <td>
+                          <Link
+                            href={st.id === DEFAULT_STORE_ID ? "/" : `/s/${st.id}`}
+                            target="_blank"
+                            style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#16794b", fontWeight: 600 }}
+                          >
+                            <span>{st.id === DEFAULT_STORE_ID ? "/ (default)" : `/s/${st.id}`}</span>
+                            <ExternalLink size={13} />
+                          </Link>
+                        </td>
+                        <td>
+                          {st.id === DEFAULT_STORE_ID ? (
+                            <span style={{ fontSize: 12, color: "#64748b" }}>Protected</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="admin-btn danger"
+                              onClick={async () => {
+                                if (!window.confirm(`Delete store '${st.id}'?`)) return;
+                                const res = await fetch(`/api/admin/stores?id=${encodeURIComponent(st.id)}`, {
+                                  method: "DELETE",
+                                });
+                                if (res.ok) {
+                                  await refreshAll();
+                                  flashNotice(`Deleted store '${st.id}'.`);
+                                }
+                              }}
+                            >
+                              <Trash2 size={14} />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <h2>Add / Update Store</h2>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newStoreId.trim() || !newStoreNameKo.trim() || !newStorePasscode.trim()) return;
+                  setSavingStore(true);
+                  try {
+                    const res = await fetch("/api/admin/stores", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        id: newStoreId.trim().toLowerCase(),
+                        store_name_ko: newStoreNameKo.trim(),
+                        chain_ko: newStoreChainKo.trim() || "GS25",
+                        location_ko: newStoreLocationKo.trim() || newStoreNameKo.trim(),
+                        passcode: newStorePasscode.trim(),
+                        plan_tier: newStoreTier,
+                      }),
+                    });
+                    if (res.ok) {
+                      setNewStoreId("");
+                      setNewStoreNameKo("");
+                      setNewStoreLocationKo("");
+                      setNewStorePasscode("");
+                      await refreshAll();
+                      flashNotice("Saved store profile.");
+                    } else {
+                      const err = (await res.json().catch(() => null)) as { error?: string } | null;
+                      flashNotice(err?.error ?? "Failed to save store.");
+                    }
+                  } finally {
+                    setSavingStore(false);
+                  }
+                }}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+                  gap: 12,
+                  padding: 16,
+                }}
+              >
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Store ID (URL slug)</span>
+                  <input
+                    type="text"
+                    value={newStoreId}
+                    onChange={(e) => setNewStoreId(e.target.value)}
+                    placeholder="e.g. gangnam-cu-1"
+                    required
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Store Name (Korean)</span>
+                  <input
+                    type="text"
+                    value={newStoreNameKo}
+                    onChange={(e) => setNewStoreNameKo(e.target.value)}
+                    placeholder="예: CU 강남역점"
+                    required
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Chain</span>
+                  <select
+                    value={newStoreChainKo}
+                    onChange={(e) => setNewStoreChainKo(e.target.value)}
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  >
+                    <option value="GS25">GS25</option>
+                    <option value="CU">CU</option>
+                    <option value="세븐일레븐">세븐일레븐</option>
+                    <option value="이마트24">이마트24</option>
+                    <option value="기타">기타</option>
+                  </select>
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Passcode (4+ chars)</span>
+                  <input
+                    type="text"
+                    value={newStorePasscode}
+                    onChange={(e) => setNewStorePasscode(e.target.value)}
+                    placeholder="e.g. 4829"
+                    required
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Plan Tier</span>
+                  <select
+                    value={newStoreTier}
+                    onChange={(e) => setNewStoreTier(e.target.value as StorePlanTier)}
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  >
+                    <option value="trial">trial</option>
+                    <option value="pro">pro</option>
+                    <option value="free_forever">free_forever</option>
+                  </select>
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                  <span>Location / Neighborhood (Korean)</span>
+                  <input
+                    type="text"
+                    value={newStoreLocationKo}
+                    onChange={(e) => setNewStoreLocationKo(e.target.value)}
+                    placeholder="예: 서울시 강남구 역삼동"
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1" }}
+                  />
+                </label>
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <button
+                    type="submit"
+                    className="admin-btn primary"
+                    disabled={savingStore || !newStoreId.trim() || !newStoreNameKo.trim() || !newStorePasscode.trim()}
+                  >
+                    <Plus size={15} />
+                    <span>{savingStore ? "Saving..." : "Save Store"}</span>
                   </button>
                 </div>
               </form>

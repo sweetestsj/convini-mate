@@ -3,6 +3,7 @@ import {
   appendStateEvent,
   getBriefingByDate,
   getDb,
+  getStoreById,
   listContextMemories,
 } from "./db";
 import { ingestEvaluationFeedback, ingestPlanOverrideFeedback } from "./memory-ingestor";
@@ -11,15 +12,16 @@ import { fetchAndMergeUpcomingLocalEvents } from "./providers/local-events";
 import { fetchWiryeLocalNews } from "./providers/news";
 import { generateBriefingPlanAndSummaryWithLlm } from "./providers/llm";
 import { fetchTrendingConviniItems } from "./providers/trends";
-import { fetchWiryeWeather } from "./providers/weather";
-import type {
-  ContextMemory,
-  DailyBriefing,
-  LocalEventItem,
-  LocalNewsItem,
-  OrderPlanItem,
-  TrendingItem,
-  WeatherBundle,
+import { fetchWeatherForCoords, fetchWiryeWeather } from "./providers/weather";
+import {
+  DEFAULT_STORE_ID,
+  type ContextMemory,
+  type DailyBriefing,
+  type LocalEventItem,
+  type LocalNewsItem,
+  type OrderPlanItem,
+  type TrendingItem,
+  type WeatherBundle,
 } from "./types";
 
 interface BaseCatalogItem {
@@ -320,20 +322,27 @@ const inFlightBriefings = new Map<string, Promise<DailyBriefing>>();
 
 async function generateAndPersistBriefing(
   dateStr: string,
-  forceRegenerate: boolean
+  forceRegenerate: boolean,
+  storeId = DEFAULT_STORE_ID
 ): Promise<DailyBriefing> {
-  const existing = getBriefingByDate(dateStr);
+  const existing = getBriefingByDate(dateStr, storeId);
   if (existing && !forceRegenerate) {
     return existing;
   }
 
+  const store = getStoreById(storeId);
+  const weatherPromise =
+    store && storeId !== DEFAULT_STORE_ID
+      ? fetchWeatherForCoords(store.lat, store.lon, store.address_ko, store.store_name_en)
+      : fetchWiryeWeather();
+
   const [weather, news, trends, localEvents] = await Promise.all([
-    fetchWiryeWeather(),
+    weatherPromise,
     fetchWiryeLocalNews(),
     fetchTrendingConviniItems(),
     fetchAndMergeUpcomingLocalEvents(dateStr, forceRegenerate),
   ]);
-  const activeMemories = listContextMemories(true);
+  const activeMemories = listContextMemories(true, storeId);
   const baselinePlan = buildDraftPlan(weather, news, activeMemories);
   const deterministicSummaryKo = buildKoreanSummary(weather, news, baselinePlan, activeMemories);
   const deterministicRecsKo = buildDeterministicRecommendationsKo(
@@ -394,7 +403,8 @@ async function generateAndPersistBriefing(
 
   const db = getDb();
   const ts = nowIso();
-  const latestExisting = getBriefingByDate(dateStr);
+  const latestExisting = getBriefingByDate(dateStr, storeId);
+  const briefingId = storeId === DEFAULT_STORE_ID ? dateStr : `${storeId}:${dateStr}`;
 
   if (latestExisting && forceRegenerate) {
     db.prepare(
@@ -404,7 +414,7 @@ async function generateAndPersistBriefing(
            tomorrow_notes_ko_json = ?,
            context_snapshot_json = ?, draft_plan_json = ?, current_plan_json = ?,
            final_plan_json = NULL, plan_diff_json = ?, finalized_at = NULL, updated_at = ?
-       WHERE briefing_date = ?`
+       WHERE store_id = ? AND briefing_date = ?`
     ).run(
       JSON.stringify(weather),
       JSON.stringify(news),
@@ -418,29 +428,37 @@ async function generateAndPersistBriefing(
       JSON.stringify(draftPlan),
       JSON.stringify(planDiff),
       ts,
+      storeId,
       dateStr
     );
-    appendStateEvent(dateStr, "generated", "admin", {
-      regenerated: true,
-      memoriesInjected: contextSnapshot.length,
-      trendsCount: trends.length,
-      localEventsCount: localEvents.length,
-      summaryEngine,
-      planEngine,
-      ...(llmFallbackReason ? { llmFallbackReason } : {}),
-    });
-    appendStateEvent(dateStr, "delivered", "system", { channel: "morning_briefing" });
+    appendStateEvent(
+      dateStr,
+      "generated",
+      "admin",
+      {
+        regenerated: true,
+        memoriesInjected: contextSnapshot.length,
+        trendsCount: trends.length,
+        localEventsCount: localEvents.length,
+        summaryEngine,
+        planEngine,
+        ...(llmFallbackReason ? { llmFallbackReason } : {}),
+      },
+      storeId
+    );
+    appendStateEvent(dateStr, "delivered", "system", { channel: "morning_briefing" }, storeId);
   } else if (!latestExisting) {
     const insertRes = db.prepare(
       `INSERT OR IGNORE INTO daily_briefings (
-        id, briefing_date, status, weather_json, news_json, trends_json, local_events_json,
+        id, store_id, briefing_date, status, weather_json, news_json, trends_json, local_events_json,
         summary_ko, recommendations_ko_json, tomorrow_notes_ko_json,
         context_snapshot_json, draft_plan_json, current_plan_json, final_plan_json, plan_diff_json,
         first_opened_at, last_opened_at, open_count, finalized_at, rating, evaluation_memo, evaluated_at,
         created_at, updated_at
-      ) VALUES (?, ?, 'delivered', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
+      ) VALUES (?, ?, ?, 'delivered', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
     ).run(
-      dateStr,
+      briefingId,
+      storeId,
       dateStr,
       JSON.stringify(weather),
       JSON.stringify(news),
@@ -458,54 +476,71 @@ async function generateAndPersistBriefing(
     );
 
     if (Number(insertRes.changes) > 0) {
-      appendStateEvent(dateStr, "generated", "system", {
-        weatherSource: weather.source,
-        newsCount: news.length,
-        trendsCount: trends.length,
-        localEventsCount: localEvents.length,
-        memoriesInjected: contextSnapshot.length,
-        summaryEngine,
-        planEngine,
-        ...(llmFallbackReason ? { llmFallbackReason } : {}),
-      });
-      appendStateEvent(dateStr, "delivered", "system", {
-        channel: "morning_briefing",
-        cutoffKo: "오전 10시",
-      });
+      appendStateEvent(
+        dateStr,
+        "generated",
+        "system",
+        {
+          weatherSource: weather.source,
+          newsCount: news.length,
+          trendsCount: trends.length,
+          localEventsCount: localEvents.length,
+          memoriesInjected: contextSnapshot.length,
+          summaryEngine,
+          planEngine,
+          ...(llmFallbackReason ? { llmFallbackReason } : {}),
+        },
+        storeId
+      );
+      appendStateEvent(
+        dateStr,
+        "delivered",
+        "system",
+        {
+          channel: "morning_briefing",
+          cutoffKo: store?.cutoff_time_ko ?? "오전 10시",
+        },
+        storeId
+      );
     }
   }
 
-  return getBriefingByDate(dateStr)!;
+  return getBriefingByDate(dateStr, storeId)!;
 }
 
 /**
  * Ensure today's (or a requested date's) briefing exists in SQLite.
  * Deduplicates concurrent calls (e.g., React Strict Mode double-mount) and uses
- * INSERT OR IGNORE so parallel requests never fail on the UNIQUE date constraint.
+ * INSERT OR IGNORE so parallel requests never fail on the UNIQUE(store_id, briefing_date) constraint.
  */
 export async function ensureDailyBriefing(
   dateStr = getKstDateString(0),
-  forceRegenerate = false
+  forceRegenerate = false,
+  storeId = DEFAULT_STORE_ID
 ): Promise<DailyBriefing> {
+  const flightKey = `${storeId}:${dateStr}`;
   if (!forceRegenerate) {
-    const existing = getBriefingByDate(dateStr);
+    const existing = getBriefingByDate(dateStr, storeId);
     if (existing) return existing;
 
-    const pending = inFlightBriefings.get(dateStr);
+    const pending = inFlightBriefings.get(flightKey);
     if (pending) return pending;
 
-    const promise = generateAndPersistBriefing(dateStr, false).finally(() => {
-      inFlightBriefings.delete(dateStr);
+    const promise = generateAndPersistBriefing(dateStr, false, storeId).finally(() => {
+      inFlightBriefings.delete(flightKey);
     });
-    inFlightBriefings.set(dateStr, promise);
+    inFlightBriefings.set(flightKey, promise);
     return promise;
   }
 
-  return generateAndPersistBriefing(dateStr, true);
+  return generateAndPersistBriefing(dateStr, true, storeId);
 }
 
-export function markBriefingOpened(dateStr: string): DailyBriefing | null {
-  const existing = getBriefingByDate(dateStr);
+export function markBriefingOpened(
+  dateStr: string,
+  storeId = DEFAULT_STORE_ID
+): DailyBriefing | null {
+  const existing = getBriefingByDate(dateStr, storeId);
   if (!existing) return null;
 
   const db = getDb();
@@ -519,15 +554,21 @@ export function markBriefingOpened(dateStr: string): DailyBriefing | null {
     `UPDATE daily_briefings
      SET status = ?, first_opened_at = COALESCE(first_opened_at, ?), last_opened_at = ?,
          open_count = open_count + 1, updated_at = ?
-     WHERE briefing_date = ?`
-  ).run(nextStatus, ts, ts, ts, dateStr);
+     WHERE store_id = ? AND briefing_date = ?`
+  ).run(nextStatus, ts, ts, ts, storeId, dateStr);
 
-  appendStateEvent(dateStr, "opened", "owner", {
-    openCount: existing.open_count + 1,
-    previousStatus: existing.status,
-  });
+  appendStateEvent(
+    dateStr,
+    "opened",
+    "owner",
+    {
+      openCount: existing.open_count + 1,
+      previousStatus: existing.status,
+    },
+    storeId
+  );
 
-  return getBriefingByDate(dateStr);
+  return getBriefingByDate(dateStr, storeId);
 }
 
 export function updateBriefingPlanItem(params: {
@@ -535,8 +576,10 @@ export function updateBriefingPlanItem(params: {
   itemId: string;
   newQty: number;
   reasonKo?: string;
+  storeId?: string;
 }): DailyBriefing | null {
-  const existing = getBriefingByDate(params.briefingDate);
+  const storeId = params.storeId ?? DEFAULT_STORE_ID;
+  const existing = getBriefingByDate(params.briefingDate, storeId);
   if (!existing) return null;
 
   const safeQty = Math.max(0, Math.min(200, Math.round(params.newQty)));
@@ -568,24 +611,40 @@ export function updateBriefingPlanItem(params: {
   db.prepare(
     `UPDATE daily_briefings
      SET status = ?, current_plan_json = ?, plan_diff_json = ?, updated_at = ?
-     WHERE briefing_date = ?`
-  ).run(nextStatus, JSON.stringify(updatedPlan), JSON.stringify(planDiff), ts, params.briefingDate);
+     WHERE store_id = ? AND briefing_date = ?`
+  ).run(
+    nextStatus,
+    JSON.stringify(updatedPlan),
+    JSON.stringify(planDiff),
+    ts,
+    storeId,
+    params.briefingDate
+  );
 
-  appendStateEvent(params.briefingDate, "plan_override", "owner", {
-    itemId: params.itemId,
-    categoryKo: itemNameKo,
-    oldQty,
-    newQty: safeQty,
-  });
+  appendStateEvent(
+    params.briefingDate,
+    "plan_override",
+    "owner",
+    {
+      itemId: params.itemId,
+      categoryKo: itemNameKo,
+      oldQty,
+      newQty: safeQty,
+    },
+    storeId
+  );
 
-  return getBriefingByDate(params.briefingDate);
+  return getBriefingByDate(params.briefingDate, storeId);
 }
 
-export function finalizeBriefing(dateStr: string): {
+export function finalizeBriefing(
+  dateStr: string,
+  storeId = DEFAULT_STORE_ID
+): {
   briefing: DailyBriefing;
   ingestedMemories: ContextMemory[];
 } | null {
-  const existing = getBriefingByDate(dateStr);
+  const existing = getBriefingByDate(dateStr, storeId);
   if (!existing) return null;
 
   const planDiff = computePlanDiff(existing.draft_plan, existing.current_plan);
@@ -596,20 +655,27 @@ export function finalizeBriefing(dateStr: string): {
   db.prepare(
     `UPDATE daily_briefings
      SET status = ?, final_plan_json = ?, plan_diff_json = ?, finalized_at = ?, updated_at = ?
-     WHERE briefing_date = ?`
+     WHERE store_id = ? AND briefing_date = ?`
   ).run(
     nextStatus,
     JSON.stringify(existing.current_plan),
     JSON.stringify(planDiff),
     ts,
     ts,
+    storeId,
     dateStr
   );
 
-  appendStateEvent(dateStr, "finalized", "owner", {
-    changedCount: planDiff.changedCount,
-    overrideRate: planDiff.overrideRate,
-  });
+  appendStateEvent(
+    dateStr,
+    "finalized",
+    "owner",
+    {
+      changedCount: planDiff.changedCount,
+      overrideRate: planDiff.overrideRate,
+    },
+    storeId
+  );
 
   // Closed-loop ingestion of significant Draft-vs-Final overrides
   const ingestedMemories = ingestPlanOverrideFeedback({
@@ -618,7 +684,7 @@ export function finalizeBriefing(dateStr: string): {
   });
 
   return {
-    briefing: getBriefingByDate(dateStr)!,
+    briefing: getBriefingByDate(dateStr, storeId)!,
     ingestedMemories,
   };
 }
@@ -627,11 +693,13 @@ export function evaluateBriefing(params: {
   briefingDate: string;
   rating: number;
   memo: string;
+  storeId?: string;
 }): {
   briefing: DailyBriefing;
   ingestedMemories: ContextMemory[];
 } | null {
-  const existing = getBriefingByDate(params.briefingDate);
+  const storeId = params.storeId ?? DEFAULT_STORE_ID;
+  const existing = getBriefingByDate(params.briefingDate, storeId);
   if (!existing) return null;
 
   const safeRating = Math.max(1, Math.min(5, Math.round(params.rating)));
@@ -648,13 +716,19 @@ export function evaluateBriefing(params: {
     `UPDATE daily_briefings
      SET status = 'evaluated', final_plan_json = ?, finalized_at = COALESCE(finalized_at, ?),
          rating = ?, evaluation_memo = ?, evaluated_at = ?, updated_at = ?
-     WHERE briefing_date = ?`
-  ).run(finalPlanJson, ts, safeRating, cleanMemo, ts, ts, params.briefingDate);
+     WHERE store_id = ? AND briefing_date = ?`
+  ).run(finalPlanJson, ts, safeRating, cleanMemo, ts, ts, storeId, params.briefingDate);
 
-  appendStateEvent(params.briefingDate, "evaluated", "owner", {
-    rating: safeRating,
-    memo: cleanMemo,
-  });
+  appendStateEvent(
+    params.briefingDate,
+    "evaluated",
+    "owner",
+    {
+      rating: safeRating,
+      memo: cleanMemo,
+    },
+    storeId
+  );
 
   // Closed-loop ingestion into Context Database
   const ingestedMemories = ingestEvaluationFeedback({
@@ -664,26 +738,36 @@ export function evaluateBriefing(params: {
   });
 
   return {
-    briefing: getBriefingByDate(params.briefingDate)!,
+    briefing: getBriefingByDate(params.briefingDate, storeId)!,
     ingestedMemories,
   };
 }
 
 /**
  * Completely reset a day's briefing (clears plan overrides, chat history,
- * read tracking, evaluation/memo, and state events for that date) and
+ * read tracking, evaluation/memo, and state events for that date & store) and
  * generates a brand-new briefing from current weather, news, and Context DB.
  */
 export async function resetDailyBriefing(
-  dateStr = getKstDateString(0)
+  dateStr = getKstDateString(0),
+  storeId = DEFAULT_STORE_ID
 ): Promise<DailyBriefing> {
   const db = getDb();
-  inFlightBriefings.delete(dateStr);
+  inFlightBriefings.delete(`${storeId}:${dateStr}`);
 
-  db.prepare("DELETE FROM copilot_messages WHERE briefing_date = ?").run(dateStr);
-  db.prepare("DELETE FROM state_events WHERE briefing_date = ?").run(dateStr);
-  db.prepare("DELETE FROM daily_briefings WHERE briefing_date = ?").run(dateStr);
+  db.prepare("DELETE FROM copilot_messages WHERE store_id = ? AND briefing_date = ?").run(
+    storeId,
+    dateStr
+  );
+  db.prepare("DELETE FROM state_events WHERE store_id = ? AND briefing_date = ?").run(
+    storeId,
+    dateStr
+  );
+  db.prepare("DELETE FROM daily_briefings WHERE store_id = ? AND briefing_date = ?").run(
+    storeId,
+    dateStr
+  );
 
-  return ensureDailyBriefing(dateStr, false);
+  return ensureDailyBriefing(dateStr, false, storeId);
 }
 

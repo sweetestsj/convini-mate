@@ -214,8 +214,29 @@ export interface TrendingItem {
   origin: "rss" | "gemini_search";
 }
 
+export const DEFAULT_STORE_ID = "wirye-gwell";
+
+export type StorePlanTier = "free_forever" | "trial" | "pro";
+
+export interface StoreProfile {
+  id: string;
+  store_name_ko: string;
+  store_name_en: string;
+  chain_ko: string;
+  address_ko: string;
+  lat: number;
+  lon: number;
+  cutoff_time_ko: string;
+  passcode: string;
+  plan_tier: StorePlanTier;
+  news_query_ko: string | null;
+  active: number; // 1 or 0
+  updated_at: string;
+}
+
 export interface DailyBriefing {
   id: string;
+  store_id?: string;
   briefing_date: string;
   status: BriefingStatus;
   weather: WeatherBundle;
