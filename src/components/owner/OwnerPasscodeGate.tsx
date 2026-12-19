@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 
@@ -15,6 +16,7 @@ export function OwnerPasscodeGate({
   const [checked, setChecked] = useState(initialUnlocked);
   const [unlocked, setUnlocked] = useState(initialUnlocked);
   const [passcode, setPasscode] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorKo, setErrorKo] = useState<string | null>(null);
 
@@ -42,6 +44,10 @@ export function OwnerPasscodeGate({
     e.preventDefault();
     const cleaned = passcode.trim();
     if (!cleaned || submitting) return;
+    if (!acceptedTerms) {
+      setErrorKo("이용약관과 개인정보처리방침에 동의해 주세요.");
+      return;
+    }
 
     setSubmitting(true);
     setErrorKo(null);
@@ -49,7 +55,7 @@ export function OwnerPasscodeGate({
       const res = await fetch("/api/owner/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passcode: cleaned }),
+        body: JSON.stringify({ passcode: cleaned, acceptedTerms: true }),
       });
       if (res.ok) {
         setUnlocked(true);
@@ -102,7 +108,7 @@ export function OwnerPasscodeGate({
                 오늘의 발주 안내
               </h1>
               <p className="plan-reason" style={{ textAlign: "center" }}>
-                가족 전용 화면입니다. 비밀번호를 입력해 주세요.
+                전용 화면입니다. 비밀번호를 입력해 주세요.
               </p>
             </div>
 
@@ -134,6 +140,46 @@ export function OwnerPasscodeGate({
                 }}
               />
 
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  background: "var(--owner-surface-soft)",
+                  borderRadius: 12,
+                  padding: "12px 14px",
+                  fontSize: 15,
+                  lineHeight: 1.5,
+                  color: "var(--owner-ink)",
+                  cursor: "pointer",
+                  wordBreak: "keep-all",
+                }}
+              >
+                <input
+                  id="owner-terms-checkbox"
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  style={{ width: 20, height: 20, marginTop: 2, accentColor: "var(--owner-green)" }}
+                />
+                <span>
+                  <Link
+                    href="/terms"
+                    style={{ color: "var(--owner-green-dark)", fontWeight: 700, textDecoration: "underline" }}
+                  >
+                    이용약관
+                  </Link>{" "}
+                  및{" "}
+                  <Link
+                    href="/privacy"
+                    style={{ color: "var(--owner-green-dark)", fontWeight: 700, textDecoration: "underline" }}
+                  >
+                    개인정보처리방침
+                  </Link>
+                  에 동의합니다. (본 서비스는 발주 참고용입니다)
+                </span>
+              </label>
+
               {errorKo && (
                 <p
                   role="alert"
@@ -152,7 +198,7 @@ export function OwnerPasscodeGate({
                 type="submit"
                 id="owner-passcode-submit"
                 className="owner-primary-btn"
-                disabled={submitting || !passcode.trim()}
+                disabled={submitting || !passcode.trim() || !acceptedTerms}
               >
                 <span>{submitting ? "확인 중..." : "들어가기"}</span>
               </button>

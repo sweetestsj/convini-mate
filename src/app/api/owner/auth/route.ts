@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { recordTermsConsent } from "@/lib/db";
+import { CURRENT_TERMS_VERSION } from "@/lib/legal-content";
 import {
   createOwnerSessionToken,
   isOwnerAuthEnabled,
@@ -21,13 +23,29 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = (await request.json()) as { passcode?: string };
+    const body = (await request.json()) as {
+      passcode?: string;
+      acceptedTerms?: boolean;
+      storeId?: string;
+    };
     const candidate = body.passcode ?? "";
     if (!verifyOwnerPasscode(candidate)) {
       return NextResponse.json(
         { error: "비밀번호가 맞지 않습니다." },
         { status: 401 }
       );
+    }
+
+    if (body.acceptedTerms) {
+      try {
+        recordTermsConsent({
+          storeId: body.storeId || "wirye-gwell",
+          termsVersion: CURRENT_TERMS_VERSION,
+          userAgent: request.headers.get("user-agent")?.slice(0, 200) ?? null,
+        });
+      } catch {
+        // Non-fatal
+      }
     }
 
     const token = createOwnerSessionToken();

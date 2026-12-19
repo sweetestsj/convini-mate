@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { formatKoreanDate, formatRelativeKoreanEventDate, RATING_LABELS_KO } from "@/lib/date";
 import type { CopilotMessage, DailyBriefing, NewsSectionKo } from "@/lib/types";
+import { OwnerLegalFooter } from "./OwnerLegalFooter";
 
 const NEWS_TABS_KO: NewsSectionKo[] = ["위례·지역이슈", "편의점·본사", "사회·경제"];
 
@@ -797,6 +798,8 @@ export function TodayBriefingClient({
           <span>{savingEval ? "저장하는 중..." : "오늘 평가와 메모 저장하기"}</span>
         </button>
       </section>
+
+      <OwnerLegalFooter />
     </div>
   );
 }

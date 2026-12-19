@@ -5,6 +5,8 @@ import { describe, it } from "node:test";
 
 const OWNER_COMPONENT_FILES = [
   "src/components/owner/OwnerBottomNav.tsx",
+  "src/components/owner/OwnerPasscodeGate.tsx",
+  "src/components/owner/OwnerLegalFooter.tsx",
   "src/components/owner/TodayBriefingClient.tsx",
   "src/components/owner/HistoryClient.tsx",
   "src/components/owner/StoreGuideClient.tsx",
@@ -14,6 +16,8 @@ const OWNER_PAGE_FILES = [
   "src/app/page.tsx",
   "src/app/history/page.tsx",
   "src/app/guide/page.tsx",
+  "src/app/terms/page.tsx",
+  "src/app/privacy/page.tsx",
 ];
 
 function extractVisibleTextViolations(source: string): string[] {
