@@ -64,18 +64,26 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
 }
 
-export function TodayBriefingClient() {
-  const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
-  const [messages, setMessages] = useState<CopilotMessage[]>([]);
-  const [loading, setLoading] = useState(true);
+interface TodayBriefingClientProps {
+  initialBriefing?: DailyBriefing | null;
+  initialMessages?: CopilotMessage[];
+}
+
+export function TodayBriefingClient({
+  initialBriefing = null,
+  initialMessages = [],
+}: TodayBriefingClientProps) {
+  const [briefing, setBriefing] = useState<DailyBriefing | null>(initialBriefing);
+  const [messages, setMessages] = useState<CopilotMessage[]>(initialMessages);
+  const [loading, setLoading] = useState(!initialBriefing);
   const [chatInput, setChatInput] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [finalizing, setFinalizing] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [rating, setRating] = useState<number | null>(null);
-  const [memo, setMemo] = useState("");
+  const [rating, setRating] = useState<number | null>(initialBriefing?.rating ?? null);
+  const [memo, setMemo] = useState(initialBriefing?.evaluation_memo ?? "");
   const [savingEval, setSavingEval] = useState(false);
   const [toastKo, setToastKo] = useState<string | null>(null);
   const [activeNewsTab, setActiveNewsTab] = useState<NewsSectionKo>("위례·지역이슈");

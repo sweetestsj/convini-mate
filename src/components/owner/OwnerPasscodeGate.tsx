@@ -5,16 +5,21 @@ import { Lock } from "lucide-react";
 
 interface OwnerPasscodeGateProps {
   children: React.ReactNode;
+  initialUnlocked?: boolean;
 }
 
-export function OwnerPasscodeGate({ children }: OwnerPasscodeGateProps) {
-  const [checked, setChecked] = useState(false);
-  const [unlocked, setUnlocked] = useState(false);
+export function OwnerPasscodeGate({
+  children,
+  initialUnlocked = false,
+}: OwnerPasscodeGateProps) {
+  const [checked, setChecked] = useState(initialUnlocked);
+  const [unlocked, setUnlocked] = useState(initialUnlocked);
   const [passcode, setPasscode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorKo, setErrorKo] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialUnlocked) return;
     let active = true;
     async function check() {
       try {
@@ -31,7 +36,7 @@ export function OwnerPasscodeGate({ children }: OwnerPasscodeGateProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialUnlocked]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
