@@ -725,7 +725,7 @@ select {
   word-break: keep-all;
 }
 
-/* Owner Bottom Navigation (Strictly 2 Korean Tabs — NO Admin Link) */
+/* Owner Bottom Navigation (Korean Tabs Only — NO Admin Link) */
 .owner-bottom-nav {
   position: fixed;
   bottom: 0;
@@ -741,7 +741,8 @@ select {
   max-width: 560px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   height: 76px;
 }
 
