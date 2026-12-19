@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ClipboardList, CalendarDays } from "lucide-react";
+import { BookOpen, CalendarDays, ClipboardList } from "lucide-react";
+
+const SHOW_STORE_GUIDE_TAB = process.env.NEXT_PUBLIC_ENABLE_STORE_GUIDE_TAB !== "false";
 
 interface OwnerBottomNavProps {
-  active: "today" | "history";
+  active: "today" | "history" | "guide";
 }
 
 export function OwnerBottomNav({ active }: OwnerBottomNavProps) {
@@ -27,6 +29,16 @@ export function OwnerBottomNav({ active }: OwnerBottomNavProps) {
           <CalendarDays size={24} strokeWidth={active === "history" ? 2.4 : 1.9} />
           <span>지난 기록</span>
         </Link>
+        {SHOW_STORE_GUIDE_TAB && (
+          <Link
+            href="/guide"
+            id="nav-owner-guide"
+            className={`owner-nav-link ${active === "guide" ? "active" : ""}`}
+          >
+            <BookOpen size={24} strokeWidth={active === "guide" ? 2.4 : 1.9} />
+            <span>매장 수첩</span>
+          </Link>
+        )}
       </div>
     </nav>
   );

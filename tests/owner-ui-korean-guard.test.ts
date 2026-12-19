@@ -7,11 +7,13 @@ const OWNER_COMPONENT_FILES = [
   "src/components/owner/OwnerBottomNav.tsx",
   "src/components/owner/TodayBriefingClient.tsx",
   "src/components/owner/HistoryClient.tsx",
+  "src/components/owner/StoreGuideClient.tsx",
 ];
 
 const OWNER_PAGE_FILES = [
   "src/app/page.tsx",
   "src/app/history/page.tsx",
+  "src/app/guide/page.tsx",
 ];
 
 function extractVisibleTextViolations(source: string): string[] {
@@ -82,4 +84,35 @@ describe("Owner UI pure-Korean & zero-admin-link regression guard", () => {
       );
     });
   }
+
+  it("store-guide-data rotates 3 daily terms and 1 daily quiz with zero English letters", async () => {
+    const {
+      DAILY_QUIZZES_KO,
+      getDailyQuiz,
+      getDailyStoreTerms,
+      SAFETY_GUIDES_KO,
+      STORE_TERMS_KO,
+    } = await import("../src/lib/store-guide-data");
+
+    const day1Terms = getDailyStoreTerms("2026-12-19", 3);
+    const day2Terms = getDailyStoreTerms("2026-12-20", 3);
+    assert.equal(day1Terms.length, 3);
+    assert.notDeepEqual(
+      day1Terms.map((t) => t.id),
+      day2Terms.map((t) => t.id)
+    );
+
+    const quiz = getDailyQuiz("2026-12-19");
+    assert.ok(quiz.questionKo && quiz.answerKo);
+
+    for (const t of STORE_TERMS_KO) {
+      assert.equal(/[A-Za-z]/.test(`${t.termKo}${t.zoneKo}${t.meaningKo}${t.tipKo}`), false);
+    }
+    for (const s of SAFETY_GUIDES_KO) {
+      assert.equal(/[A-Za-z]/.test(`${s.titleKo}${s.urgencyKo}${s.stepsKo.join("")}`), false);
+    }
+    for (const q of DAILY_QUIZZES_KO) {
+      assert.equal(/[A-Za-z]/.test(`${q.questionKo}${q.answerKo}${q.explanationKo}`), false);
+    }
+  });
 });
