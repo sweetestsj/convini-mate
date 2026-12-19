@@ -18,7 +18,13 @@ import {
 import { formatKoreanDate, formatRelativeKoreanEventDate, RATING_LABELS_KO } from "@/lib/date";
 import type { CopilotMessage, DailyBriefing, NewsSectionKo } from "@/lib/types";
 
-const NEWS_TABS_KO: NewsSectionKo[] = ["위례·지역이슈", "편의점·본사", "사회 이슈"];
+const NEWS_TABS_KO: NewsSectionKo[] = ["위례·지역이슈", "편의점·본사", "사회·경제"];
+
+function normalizeNewsSection(section?: NewsSectionKo): NewsSectionKo {
+  if (!section) return "위례·지역이슈";
+  if (section === "사회 이슈") return "사회·경제";
+  return section;
+}
 
 const QUICK_PROMPTS_KO = [
   "오늘 꼭 더 챙길 간식 뭐야?",
@@ -471,7 +477,7 @@ export function TodayBriefingClient() {
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="tablist">
             {NEWS_TABS_KO.map((tab) => {
               const count = briefing.news.filter(
-                (item) => (item.sectionKo ?? "위례·지역이슈") === tab
+                (item) => normalizeNewsSection(item.sectionKo) === tab
               ).length;
               const selected = activeNewsTab === tab;
               return (
@@ -503,7 +509,7 @@ export function TodayBriefingClient() {
           <div className="news-list">
             {(() => {
               const filtered = briefing.news.filter(
-                (item) => (item.sectionKo ?? "위례·지역이슈") === activeNewsTab
+                (item) => normalizeNewsSection(item.sectionKo) === activeNewsTab
               );
               if (filtered.length === 0) {
                 return (

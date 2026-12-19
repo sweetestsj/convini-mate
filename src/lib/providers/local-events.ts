@@ -101,20 +101,22 @@ const VALID_CATEGORIES = new Set<LocalEventCategoryKo>([
   "스타필드",
   "공원·하남시",
   "기념일",
+  "경기",
   "동네행사",
 ]);
 
 function inferPriorityForVenue(category: LocalEventCategoryKo, placeKo: string): 1 | 2 | 3 {
   if (category === "스타필드" || category === "도서관" || category === "기념일") return 1;
   if (/위례중|위례고|위례초|지웰|스타필드|트레이더스|위례도서관/.test(placeKo)) return 1;
-  if (category === "공원·하남시" || category === "학교") return 2;
+  if (category === "공원·하남시" || category === "학교" || category === "경기") return 2;
+  if (/나래에너지/.test(placeKo)) return 2;
   return 3;
 }
 
 /**
  * Use Gemini with live Google Search Grounding to discover upcoming 7-day hyper-local
  * events around GS25 위례지웰점 (스타필드시티 위례, 하남시 위례도서관 문화프로그램,
- * 인근 공원·하남시 행사, 학암동·위례 동네행사).
+ * 인근 공원·하남시 행사, 나래에너지서비스 일정, 주요 저녁 스포츠 경기, 학암동·위례 동네행사).
  */
 async function fetchGeminiGroundedLocalEvents(
   fromDate: string,
@@ -129,16 +131,16 @@ async function fetchGeminiGroundedLocalEvents(
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const prompt = [
-    `경기도 하남시 위례대로 220-1(학암동 위례 지웰푸르지오) 주변에서 ${fromDate}부터 ${toDate} 사이에 실제로 예정된 공개 행사·프로그램 일정을 Google 검색으로 찾아 최대 5건만 정리해 주세요.`,
-    "우선 검색 대상 (매장 근접도 순):",
+    `경기도 하남시 위례대로 220-1(학암동 위례 지웰푸르지오) 주변에서 ${fromDate}부터 ${toDate} 사이에 실제로 예정된 공개 행사·일정을 Google 검색으로 찾아 최대 6건만 정리해 주세요.`,
+    "우선 검색 대상 (발주 영향도 순):",
     "1순위 (도보 2~3분): 스타필드시티 위례 주관 행사·팝업스토어·어린이 공연·주말 이벤트·문화센터 특강, 하남시 위례도서관 독서·문화프로그램·강좌",
-    "2순위 (인근 공원·지자체): 하남시 위례동·위례근린공원·장지천 수변공원·휴먼링 버스킹·축제·문화행사",
+    "2순위 (인근 공원·시설·주요 경기): 하남시 위례동·위례근린공원·장지천 수변공원·휴먼링 행사, 나래에너지서비스(하남 위례 열병합발전소) 정비·점검·지역 행사, 한국 국가대표 축구·야구 또는 저녁 맥주·안주 수요가 크게 오르는 국내 주요 프로 스포츠 빅매치(경기)",
     "3순위 (동네행사): 학암동·위례 아파트 단지 플리마켓·장터·주민행사",
     "규칙:",
     `- 날짜(event_date)가 ${fromDate} ~ ${toDate} 사이에 확인된 공개 일정만 포함하고, 확실한 일정이 없으면 빈 배열 []을 반환하세요. 추측이나 지어낸 일정은 절대 금지입니다.`,
     "- 모든 한국어 텍스트(place_ko, title_ko, summary_ko)에는 영어 알파벳(A-Z, a-z)을 단 한 글자도 쓰지 마세요.",
-    "- summary_ko는 편의점 발주에 참고할 수 있도록 1문장으로 간결하게 작성하세요.",
-    '반드시 다음 JSON 배열 형식으로만 응답하세요: [{"event_date":"YYYY-MM-DD","category_ko":"스타필드|도서관|공원·하남시|동네행사|학교","place_ko":"...","title_ko":"...","summary_ko":"..."}]',
+    "- summary_ko는 편의점 발주에 참고할 수 있도록 1문장으로 간결하게 작성하세요 (주요 경기의 경우 저녁 맥주·안주·컵라면·얼음컵 수요 증가 언급).",
+    '반드시 다음 JSON 배열 형식으로만 응답하세요: [{"event_date":"YYYY-MM-DD","category_ko":"스타필드|도서관|공원·하남시|경기|동네행사|학교","place_ko":"...","title_ko":"...","summary_ko":"..."}]',
   ].join("\n");
 
   const controller = new AbortController();
@@ -201,7 +203,9 @@ async function fetchGeminiGroundedLocalEvents(
         ? "스타필드"
         : /도서관/.test(placeKo)
         ? "도서관"
-        : /공원|하남시|휴먼링|장지천/.test(placeKo)
+        : /축구|야구|농구|배구|경기|국가대표|결승/.test(`${placeKo} ${titleKo}`)
+        ? "경기"
+        : /공원|하남시|휴먼링|장지천|나래에너지/.test(placeKo)
         ? "공원·하남시"
         : /초등|중학교|고등|학교/.test(placeKo)
         ? "학교"
@@ -224,7 +228,7 @@ async function fetchGeminiGroundedLocalEvents(
         link: null,
       });
     }
-    return out.slice(0, 5);
+    return out.slice(0, 6);
   } catch {
     clearTimeout(timeout);
     return [];
