@@ -86,18 +86,32 @@ export function verifyOwnerSessionToken(
   return timingSafeEqual(providedBuf, expectedBuf);
 }
 
-export function isOwnerRequestAuthorized(request: NextRequest): boolean {
+export function isOwnerCookiesAuthorized(
+  ownerToken: string | undefined | null,
+  adminToken?: string | undefined | null
+): boolean {
   if (!isOwnerAuthEnabled()) return true;
-  const ownerToken = request.cookies.get(OWNER_SESSION_COOKIE)?.value;
   if (verifyOwnerSessionToken(ownerToken)) return true;
 
   // Also allow authenticated /admin operators to inspect briefings seamlessly
-  if (isAdminAuthEnabled()) {
-    const adminToken = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
-    if (verifyAdminSessionToken(adminToken)) return true;
+  if (isAdminAuthEnabled() && verifyAdminSessionToken(adminToken)) {
+    return true;
   }
 
   return false;
+}
+
+export function isOwnerCookieStoreAuthorized(cookieStore: {
+  get(name: string): { value: string } | undefined;
+}): boolean {
+  return isOwnerCookiesAuthorized(
+    cookieStore.get(OWNER_SESSION_COOKIE)?.value,
+    cookieStore.get(ADMIN_SESSION_COOKIE)?.value
+  );
+}
+
+export function isOwnerRequestAuthorized(request: NextRequest): boolean {
+  return isOwnerCookieStoreAuthorized(request.cookies);
 }
 
 export function requireOwnerOrAdminAuth(request: NextRequest): Response | null {

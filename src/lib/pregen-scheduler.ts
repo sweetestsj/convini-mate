@@ -2,9 +2,9 @@ import { ensureDailyBriefing } from "./briefing-engine";
 import { getKstDateString } from "./date";
 import { getBriefingByDate } from "./db";
 
-const DEFAULT_PREGEN_KST_HOUR = 6; // 06:00 KST (4 hours before 오전 10시 발주 cutoff)
-const CHECK_INTERVAL_MS = 10 * 60 * 1000; // Check every 10 minutes
-const STARTUP_DELAY_MS = 2000;
+const DEFAULT_REFRESH_KST_HOUR = 6; // 06:00 KST morning freshness refresh
+const CHECK_INTERVAL_MS = 5 * 60 * 1000; // Check every 5 minutes
+const STARTUP_DELAY_MS = 1500;
 
 let schedulerStarted = false;
 
@@ -15,49 +15,81 @@ export function getKstHour(baseDate = new Date()): number {
 
 export function getConfiguredPregenKstHour(): number {
   const raw = process.env.PREGEN_KST_HOUR;
-  if (!raw) return DEFAULT_PREGEN_KST_HOUR;
+  if (!raw) return DEFAULT_REFRESH_KST_HOUR;
   const parsed = Number(raw);
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > 23) {
-    return DEFAULT_PREGEN_KST_HOUR;
+    return DEFAULT_REFRESH_KST_HOUR;
   }
   return parsed;
 }
 
+export type PregenAction = "none" | "generate" | "morning_refresh";
+
 /**
- * Determine whether the scheduler should pre-generate today's briefing right now.
- * - On server startup/restart (`reason === "startup"`): always pre-generate if today's briefing is missing.
- * - On periodic ticks (`reason === "interval"`): pre-generate once KST hour >= PREGEN_KST_HOUR (default 06:00 KST).
+ * Decide whether the background scheduler should pre-generate or refresh today's briefing:
+ * 1. If today's briefing is missing -> ALWAYS `"generate"` immediately (both on startup/restart
+ *    AND right after midnight KST, so there is never a 00:00-05:59 KST cold-start wait).
+ * 2. If today's briefing exists, was created before targetKstHour (e.g. 00:05 KST), has NOT been
+ *    opened/edited by the owner yet, and current KST hour >= targetKstHour -> `"morning_refresh"`
+ *    quietly in the background so morning weather/news/events are fresh.
  */
-export function shouldRunPregenNow(params: {
-  reason: "startup" | "interval";
+export function decidePregenAction(params: {
   briefingExists: boolean;
+  briefingCreatedAtIso?: string | null;
+  briefingOpenCount?: number;
+  briefingStatus?: string | null;
   kstHour: number;
   targetKstHour?: number;
-}): boolean {
-  if (params.briefingExists) return false;
-  if (params.reason === "startup") return true;
-  const target = params.targetKstHour ?? DEFAULT_PREGEN_KST_HOUR;
-  return params.kstHour >= target;
+}): PregenAction {
+  if (!params.briefingExists) {
+    return "generate";
+  }
+
+  const target = params.targetKstHour ?? DEFAULT_REFRESH_KST_HOUR;
+  if (
+    params.kstHour >= target &&
+    (params.briefingOpenCount ?? 0) === 0 &&
+    params.briefingStatus === "delivered" &&
+    params.briefingCreatedAtIso
+  ) {
+    const createdDate = new Date(params.briefingCreatedAtIso);
+    if (!Number.isNaN(createdDate.getTime())) {
+      const createdKstHour = getKstHour(createdDate);
+      if (createdKstHour < target) {
+        return "morning_refresh";
+      }
+    }
+  }
+
+  return "none";
 }
 
 async function runPregenCheck(reason: "startup" | "interval"): Promise<void> {
   try {
     const today = getKstDateString(0);
-    const exists = Boolean(getBriefingByDate(today));
+    const existing = getBriefingByDate(today);
     const kstHour = getKstHour();
     const targetKstHour = getConfiguredPregenKstHour();
 
-    if (!shouldRunPregenNow({ reason, briefingExists: exists, kstHour, targetKstHour })) {
-      return;
-    }
+    const action = decidePregenAction({
+      briefingExists: Boolean(existing),
+      briefingCreatedAtIso: existing?.created_at ?? null,
+      briefingOpenCount: existing?.open_count ?? 0,
+      briefingStatus: existing?.status ?? null,
+      kstHour,
+      targetKstHour,
+    });
 
+    if (action === "none") return;
+
+    const forceRegenerate = action === "morning_refresh";
     console.log(
-      `[convini-mate/pregen] Pre-generating briefing for ${today} (reason=${reason}, kstHour=${kstHour})...`
+      `[convini-mate/pregen] Running ${action} for ${today} (reason=${reason}, kstHour=${kstHour})...`
     );
     const startMs = Date.now();
-    await ensureDailyBriefing(today, false);
+    await ensureDailyBriefing(today, forceRegenerate);
     console.log(
-      `[convini-mate/pregen] Briefing for ${today} ready in ${Date.now() - startMs}ms.`
+      `[convini-mate/pregen] Briefing for ${today} (${action}) ready in ${Date.now() - startMs}ms.`
     );
   } catch (err) {
     console.warn("[convini-mate/pregen] Pre-generation failed (will retry next cycle):", err);
@@ -77,19 +109,18 @@ export function startBriefingPregenScheduler(): void {
   schedulerStarted = true;
   const targetHour = getConfiguredPregenKstHour();
   console.log(
-    `[convini-mate/pregen] Scheduler active (startup check + daily at ${String(targetHour).padStart(
-      2,
-      "0"
-    )}:00 KST).`
+    `[convini-mate/pregen] Scheduler active (startup + every 5m gap-fill + ${String(
+      targetHour
+    ).padStart(2, "0")}:00 KST morning refresh).`
   );
 
-  // Populate today's briefing automatically on server startup/restart if missing
+  // Immediately populate today's briefing on server startup/restart if missing
   const startupTimer = setTimeout(() => {
     void runPregenCheck("startup");
   }, STARTUP_DELAY_MS);
   startupTimer.unref?.();
 
-  // Periodically check so every morning at 06:00 KST today's briefing is pre-generated before visits
+  // Check every 5 minutes so midnight rollover and 06:00 KST refresh happen automatically
   const intervalTimer = setInterval(() => {
     void runPregenCheck("interval");
   }, CHECK_INTERVAL_MS);
