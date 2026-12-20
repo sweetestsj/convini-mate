@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { apiUrl } from "@/lib/base-path";
 import {
   Activity,
   Brain,
@@ -153,14 +154,14 @@ export function AdminConsoleClient() {
   async function refreshAll() {
     try {
       const [bRes, mRes, eRes, sRes, jRes, stRes, storesRes, fbRes] = await Promise.all([
-        fetch("/api/briefings", { cache: "no-store" }),
-        fetch("/api/admin/memories", { cache: "no-store" }),
-        fetch("/api/admin/events", { cache: "no-store" }),
-        fetch("/api/admin/swarm-run", { cache: "no-store" }),
-        fetch("/api/admin/export-jsonl?preview=1", { cache: "no-store" }),
-        fetch("/api/admin/status", { cache: "no-store" }),
-        fetch("/api/admin/stores", { cache: "no-store" }),
-        fetch("/api/admin/feedback", { cache: "no-store" }),
+        fetch(apiUrl("/api/briefings"), { cache: "no-store" }),
+        fetch(apiUrl("/api/admin/memories"), { cache: "no-store" }),
+        fetch(apiUrl("/api/admin/events"), { cache: "no-store" }),
+        fetch(apiUrl("/api/admin/swarm-run"), { cache: "no-store" }),
+        fetch(apiUrl("/api/admin/export-jsonl?preview=1"), { cache: "no-store" }),
+        fetch(apiUrl("/api/admin/status"), { cache: "no-store" }),
+        fetch(apiUrl("/api/admin/stores"), { cache: "no-store" }),
+        fetch(apiUrl("/api/admin/feedback"), { cache: "no-store" }),
       ]);
 
       if ([mRes, eRes, sRes, jRes, stRes, storesRes, fbRes].some((r) => r.status === 401)) {
@@ -214,7 +215,7 @@ export function AdminConsoleClient() {
     let active = true;
     async function init() {
       try {
-        const res = await fetch("/api/admin/auth", { cache: "no-store" });
+        const res = await fetch(apiUrl("/api/admin/auth"), { cache: "no-store" });
         if (!active) return;
         if (res.ok) {
           const data = (await res.json()) as { authEnabled: boolean; authenticated: boolean };
@@ -248,7 +249,7 @@ export function AdminConsoleClient() {
     setSigningIn(true);
     setAuthError(null);
     try {
-      const res = await fetch("/api/admin/auth", {
+      const res = await fetch(apiUrl("/api/admin/auth"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ passphrase: passphraseInput }),
@@ -268,7 +269,7 @@ export function AdminConsoleClient() {
   }
 
   async function handleOperatorSignOut() {
-    await fetch("/api/admin/auth", { method: "DELETE" });
+    await fetch(apiUrl("/api/admin/auth"), { method: "DELETE" });
     setAuthenticated(false);
     setSelectedDetail(null);
     setPassphraseInput("");
@@ -281,7 +282,7 @@ export function AdminConsoleClient() {
   }
 
   async function handleInspectDate(dateStr: string) {
-    const res = await fetch(`/api/briefings/${dateStr}`, { cache: "no-store" });
+    const res = await fetch(apiUrl(`/api/briefings/${dateStr}`), { cache: "no-store" });
     if (res.ok) {
       const detail = (await res.json()) as EpisodeDetail;
       setSelectedDetail(detail);
@@ -291,7 +292,7 @@ export function AdminConsoleClient() {
   async function handleRegenerateToday() {
     setRegenerating(true);
     try {
-      const res = await fetch("/api/briefings/today", { method: "POST" });
+      const res = await fetch(apiUrl("/api/briefings/today"), { method: "POST" });
       if (res.ok) {
         await refreshAll();
         flashNotice("Regenerated today's briefing with live Wirye weather, local news, and active Context DB memories.");
@@ -306,7 +307,7 @@ export function AdminConsoleClient() {
     if (!newRuleKo.trim() || !newRuleEn.trim()) return;
     setSavingMem(true);
     try {
-      const res = await fetch("/api/admin/memories", {
+      const res = await fetch(apiUrl("/api/admin/memories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -330,7 +331,7 @@ export function AdminConsoleClient() {
   }
 
   async function handleToggleMemory(mem: ContextMemory) {
-    const res = await fetch("/api/admin/memories", {
+    const res = await fetch(apiUrl("/api/admin/memories"), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: mem.id, active: mem.active === 1 ? 0 : 1 }),
@@ -341,7 +342,7 @@ export function AdminConsoleClient() {
   }
 
   async function handleDeleteMemory(id: number) {
-    const res = await fetch(`/api/admin/memories?id=${id}`, { method: "DELETE" });
+    const res = await fetch(apiUrl(`/api/admin/memories?id=${id}`), { method: "DELETE" });
     if (res.ok) {
       await refreshAll();
       flashNotice(`Deleted memory #${id}.`);
@@ -351,7 +352,7 @@ export function AdminConsoleClient() {
   async function handleRunSwarm() {
     setRunningSwarm(true);
     try {
-      const res = await fetch("/api/admin/swarm-run", {
+      const res = await fetch(apiUrl("/api/admin/swarm-run"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ autoApplyProposals: autoApplySwarm }),
@@ -372,7 +373,7 @@ export function AdminConsoleClient() {
   async function handlePushMorningBriefing() {
     setPushing(true);
     try {
-      const res = await fetch("/api/cron/morning-briefing", {
+      const res = await fetch(apiUrl("/api/cron/morning-briefing"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ forceRegenerate: false, actor: "admin" }),
@@ -398,7 +399,7 @@ export function AdminConsoleClient() {
 
     setResetting(true);
     try {
-      const res = await fetch("/api/admin/reset-today", { method: "POST" });
+      const res = await fetch(apiUrl("/api/admin/reset-today"), { method: "POST" });
       if (res.status === 401) {
         setAuthenticated(false);
         return;
@@ -422,7 +423,7 @@ export function AdminConsoleClient() {
   async function handleRefreshLocalEvents() {
     setRefreshingEvents(true);
     try {
-      const res = await fetch("/api/admin/events", {
+      const res = await fetch(apiUrl("/api/admin/events"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "refresh" }),
@@ -444,7 +445,7 @@ export function AdminConsoleClient() {
     if (!evPlaceKo.trim() || !evTitleKo.trim() || !evSummaryKo.trim() || savingEvent) return;
     setSavingEvent(true);
     try {
-      const res = await fetch("/api/admin/events", {
+      const res = await fetch(apiUrl("/api/admin/events"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -471,7 +472,7 @@ export function AdminConsoleClient() {
   }
 
   async function handleDeleteLocalEvent(id: number) {
-    const res = await fetch(`/api/admin/events?id=${id}`, { method: "DELETE" });
+    const res = await fetch(apiUrl(`/api/admin/events?id=${id}`), { method: "DELETE" });
     if (res.ok) {
       const data = (await res.json()) as { events: LocalEventItem[] };
       setLocalEvents(data.events);
@@ -669,7 +670,7 @@ export function AdminConsoleClient() {
             <span>{resetting ? "Resetting..." : "Reset Today's Briefing"}</span>
           </button>
           <a
-            href="/api/admin/export-jsonl"
+            href={apiUrl("/api/admin/export-jsonl")}
             className="admin-btn"
             download="convini-mate-episodes.jsonl"
           >
@@ -1411,7 +1412,7 @@ export function AdminConsoleClient() {
                   </p>
                 </div>
                 <a
-                  href="/api/admin/export-jsonl"
+                  href={apiUrl("/api/admin/export-jsonl")}
                   className="admin-btn primary"
                   download="convini-mate-episodes.jsonl"
                 >
@@ -1671,7 +1672,7 @@ export function AdminConsoleClient() {
                               className="admin-btn danger"
                               onClick={async () => {
                                 if (!window.confirm(`Delete store '${st.id}'?`)) return;
-                                const res = await fetch(`/api/admin/stores?id=${encodeURIComponent(st.id)}`, {
+                                const res = await fetch(apiUrl(`/api/admin/stores?id=${encodeURIComponent(st.id)}`), {
                                   method: "DELETE",
                                 });
                                 if (res.ok) {
@@ -1702,7 +1703,7 @@ export function AdminConsoleClient() {
                   if (!newStoreId.trim() || !newStoreNameKo.trim() || !newStorePasscode.trim()) return;
                   setSavingStore(true);
                   try {
-                    const res = await fetch("/api/admin/stores", {
+                    const res = await fetch(apiUrl("/api/admin/stores"), {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
@@ -1898,7 +1899,7 @@ export function AdminConsoleClient() {
                                   onClick={async () => {
                                     setPromotingFeedbackId(fb.id);
                                     try {
-                                      const res = await fetch("/api/admin/feedback", {
+                                      const res = await fetch(apiUrl("/api/admin/feedback"), {
                                         method: "PATCH",
                                         headers: { "Content-Type": "application/json" },
                                         body: JSON.stringify({ id: fb.id, action: "create_issue" }),
@@ -1923,7 +1924,7 @@ export function AdminConsoleClient() {
                                   type="button"
                                   className="admin-btn"
                                   onClick={async () => {
-                                    const res = await fetch("/api/admin/feedback", {
+                                    const res = await fetch(apiUrl("/api/admin/feedback"), {
                                       method: "PATCH",
                                       headers: { "Content-Type": "application/json" },
                                       body: JSON.stringify({ id: fb.id, status: "resolved" }),
@@ -1941,7 +1942,7 @@ export function AdminConsoleClient() {
                                 type="button"
                                 className="admin-btn danger"
                                 onClick={async () => {
-                                  const res = await fetch(`/api/admin/feedback?id=${fb.id}`, {
+                                  const res = await fetch(apiUrl(`/api/admin/feedback?id=${fb.id}`), {
                                     method: "DELETE",
                                   });
                                   if (res.ok) {

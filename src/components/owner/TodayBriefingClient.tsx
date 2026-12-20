@@ -15,6 +15,7 @@ import {
   Send,
   Sparkles,
 } from "lucide-react";
+import { apiUrl } from "@/lib/base-path";
 import { formatKoreanDate, formatRelativeKoreanEventDate, RATING_LABELS_KO } from "@/lib/date";
 import type { CopilotMessage, DailyBriefing, NewsSectionKo } from "@/lib/types";
 import { OwnerLegalFooter } from "./OwnerLegalFooter";
@@ -104,7 +105,7 @@ export function TodayBriefingClient({
     async function load() {
       try {
         const suffix = storeQuery ? `&${storeQuery}` : "";
-        const res = await fetch(`/api/briefings/today?trackOpen=1${suffix}`, {
+        const res = await fetch(apiUrl(`/api/briefings/today?trackOpen=1${suffix}`), {
           cache: "no-store",
         });
         if (!res.ok) return;
@@ -147,7 +148,7 @@ export function TodayBriefingClient({
     setChatInput("");
     try {
       const qs = storeQuery ? `?${storeQuery}` : "";
-      const res = await fetch(`/api/briefings/${briefing.briefing_date}/chat${qs}`, {
+      const res = await fetch(apiUrl(`/api/briefings/${briefing.briefing_date}/chat${qs}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, inputMode: mode }),
@@ -217,7 +218,7 @@ export function TodayBriefingClient({
     setFinalizing(true);
     try {
       const qs = storeQuery ? `?${storeQuery}` : "";
-      const res = await fetch(`/api/briefings/${briefing.briefing_date}${qs}`, {
+      const res = await fetch(apiUrl(`/api/briefings/${briefing.briefing_date}${qs}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "finalize" }),
@@ -237,7 +238,7 @@ export function TodayBriefingClient({
     setSavingEval(true);
     try {
       const qs = storeQuery ? `?${storeQuery}` : "";
-      const res = await fetch(`/api/briefings/${briefing.briefing_date}/evaluate${qs}`, {
+      const res = await fetch(apiUrl(`/api/briefings/${briefing.briefing_date}/evaluate${qs}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rating, memo }),
@@ -264,7 +265,7 @@ export function TodayBriefingClient({
     setResetting(true);
     try {
       const qs = storeQuery ? `?${storeQuery}` : "";
-      const res = await fetch(`/api/briefings/today/reset${qs}`, { method: "POST" });
+      const res = await fetch(apiUrl(`/api/briefings/today/reset${qs}`), { method: "POST" });
       if (res.ok) {
         const data = (await res.json()) as {
           briefing: DailyBriefing;

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
+import { apiUrl } from "@/lib/base-path";
 
 interface OwnerPasscodeGateProps {
   children: React.ReactNode;
@@ -30,7 +31,7 @@ export function OwnerPasscodeGate({
     async function check() {
       try {
         const query = storeId ? `?storeId=${encodeURIComponent(storeId)}` : "";
-        const res = await fetch(`/api/owner/auth${query}`, { cache: "no-store" });
+        const res = await fetch(apiUrl(`/api/owner/auth${query}`), { cache: "no-store" });
         if (!res.ok) return;
         const data = (await res.json()) as { enabled: boolean; authenticated: boolean };
         if (!active) return;
@@ -57,7 +58,7 @@ export function OwnerPasscodeGate({
     setSubmitting(true);
     setErrorKo(null);
     try {
-      const res = await fetch("/api/owner/auth", {
+      const res = await fetch(apiUrl("/api/owner/auth"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
