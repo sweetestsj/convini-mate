@@ -7,6 +7,7 @@ const OWNER_COMPONENT_FILES = [
   "src/components/owner/OwnerBottomNav.tsx",
   "src/components/owner/OwnerPasscodeGate.tsx",
   "src/components/owner/OwnerLegalFooter.tsx",
+  "src/components/owner/OwnerFeedbackButton.tsx",
   "src/components/owner/TodayBriefingClient.tsx",
   "src/components/owner/HistoryClient.tsx",
   "src/components/owner/StoreGuideClient.tsx",

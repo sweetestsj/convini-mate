@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { OwnerFeedbackButton } from "./OwnerFeedbackButton";
 
 export function OwnerLegalFooter() {
   return (
@@ -12,6 +13,9 @@ export function OwnerLegalFooter() {
         wordBreak: "keep-all",
       }}
     >
+      <div>
+        <OwnerFeedbackButton />
+      </div>
       <p style={{ margin: 0 }}>
         본 안내는 발주 및 매장 운영 참고용이며, 최종 판단과 책임은 매장 운영자에게 있습니다.
       </p>

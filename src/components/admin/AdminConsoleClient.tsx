@@ -13,6 +13,7 @@ import {
   Eye,
   Lock,
   LogOut,
+  MessageSquare,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -29,13 +30,14 @@ import {
   type LocalEventCategoryKo,
   type LocalEventItem,
   type MemoryCategory,
+  type OwnerFeedbackItem,
   type StateEvent,
   type StorePlanTier,
   type StoreProfile,
   type SwarmRunReport,
 } from "@/lib/types";
 
-type AdminTab = "audit" | "memories" | "events" | "stores" | "swarm";
+type AdminTab = "audit" | "memories" | "events" | "stores" | "feedback" | "swarm";
 
 interface EpisodeDetail {
   briefing: DailyBriefing;
@@ -143,9 +145,14 @@ export function AdminConsoleClient() {
   const [newStoreTier, setNewStoreTier] = useState<StorePlanTier>("trial");
   const [savingStore, setSavingStore] = useState(false);
 
+  // Owner feedback inbox state
+  const [feedbackItems, setFeedbackItems] = useState<OwnerFeedbackItem[]>([]);
+  const [githubBridgeConfigured, setGithubBridgeConfigured] = useState(false);
+  const [promotingFeedbackId, setPromotingFeedbackId] = useState<number | null>(null);
+
   async function refreshAll() {
     try {
-      const [bRes, mRes, eRes, sRes, jRes, stRes, storesRes] = await Promise.all([
+      const [bRes, mRes, eRes, sRes, jRes, stRes, storesRes, fbRes] = await Promise.all([
         fetch("/api/briefings", { cache: "no-store" }),
         fetch("/api/admin/memories", { cache: "no-store" }),
         fetch("/api/admin/events", { cache: "no-store" }),
@@ -153,9 +160,10 @@ export function AdminConsoleClient() {
         fetch("/api/admin/export-jsonl?preview=1", { cache: "no-store" }),
         fetch("/api/admin/status", { cache: "no-store" }),
         fetch("/api/admin/stores", { cache: "no-store" }),
+        fetch("/api/admin/feedback", { cache: "no-store" }),
       ]);
 
-      if ([mRes, eRes, sRes, jRes, stRes, storesRes].some((r) => r.status === 401)) {
+      if ([mRes, eRes, sRes, jRes, stRes, storesRes, fbRes].some((r) => r.status === 401)) {
         setAuthEnabled(true);
         setAuthenticated(false);
         return;
@@ -188,6 +196,14 @@ export function AdminConsoleClient() {
       if (storesRes.ok) {
         const storesData = (await storesRes.json()) as { stores: StoreProfile[] };
         setStores(storesData.stores);
+      }
+      if (fbRes.ok) {
+        const fbData = (await fbRes.json()) as {
+          feedback: OwnerFeedbackItem[];
+          githubConfigured: boolean;
+        };
+        setFeedbackItems(fbData.feedback);
+        setGithubBridgeConfigured(fbData.githubConfigured);
       }
     } finally {
       setLoading(false);
@@ -775,6 +791,17 @@ export function AdminConsoleClient() {
           >
             <Store size={16} />
             <span>Stores ({stores.length})</span>
+          </button>
+          <button
+            type="button"
+            id="admin-tab-feedback"
+            role="tab"
+            aria-selected={activeTab === "feedback"}
+            className={`admin-tab ${activeTab === "feedback" ? "active" : ""}`}
+            onClick={() => setActiveTab("feedback")}
+          >
+            <MessageSquare size={16} />
+            <span>Feedback ({feedbackItems.length})</span>
           </button>
           <button
             type="button"
@@ -1789,6 +1816,150 @@ export function AdminConsoleClient() {
                   </button>
                 </div>
               </form>
+            </section>
+          </div>
+        )}
+
+        {activeTab === "feedback" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <section className="admin-panel">
+              <div className="admin-panel-header">
+                <h2>Owner Feedback Inbox (AI Triaged)</h2>
+                <span className="admin-store-tag">
+                  GitHub Bridge: {githubBridgeConfigured ? "Connected (auto-issue for beta stores)" : "Optional (set GITHUB_TOKEN in .env)"}
+                </span>
+              </div>
+              {feedbackItems.length === 0 ? (
+                <p style={{ padding: 16, fontSize: 14, color: "#64748b" }}>
+                  No owner feedback yet. Store owners can submit feedback anytime via the in-app &quot;의견 보내기&quot; button.
+                </p>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Date / Store</th>
+                        <th>Triage</th>
+                        <th>Owner Message &amp; AI Summary</th>
+                        <th>Context</th>
+                        <th>Status / GitHub</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {feedbackItems.map((fb) => (
+                        <tr key={fb.id}>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{formatShortTs(fb.created_at)}</div>
+                            <code>{fb.store_id}</code>
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                              <span className="admin-store-tag">{fb.triage_type}</span>
+                              <span style={{ fontSize: 11, color: fb.triage_priority === "high" ? "#b91c1c" : "#64748b", fontWeight: 700 }}>
+                                priority: {fb.triage_priority}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 2 }}>[{fb.category_ko}]</div>
+                            <div style={{ fontWeight: 600, marginBottom: 4 }}>{fb.message_ko}</div>
+                            {fb.triage_summary_en && (
+                              <div style={{ fontSize: 12, color: "#334155" }}>{fb.triage_summary_en}</div>
+                            )}
+                          </td>
+                          <td style={{ fontSize: 12, color: "#475569" }}>
+                            <div><code>{fb.page_path}</code></div>
+                            {fb.viewport && <div>{fb.viewport}</div>}
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                              <span className="admin-store-tag">{fb.status}</span>
+                              {fb.github_issue_url && (
+                                <a
+                                  href={fb.github_issue_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#16794b", fontSize: 12, fontWeight: 600 }}
+                                >
+                                  <span>Issue #{fb.github_issue_number}</span>
+                                  <ExternalLink size={12} />
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              {!fb.github_issue_url && (
+                                <button
+                                  type="button"
+                                  className="admin-btn primary"
+                                  disabled={promotingFeedbackId === fb.id}
+                                  onClick={async () => {
+                                    setPromotingFeedbackId(fb.id);
+                                    try {
+                                      const res = await fetch("/api/admin/feedback", {
+                                        method: "PATCH",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ id: fb.id, action: "create_issue" }),
+                                      });
+                                      if (res.ok) {
+                                        await refreshAll();
+                                        flashNotice("Created GitHub Issue from owner feedback.");
+                                      } else {
+                                        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+                                        flashNotice(err?.error ?? "Could not create GitHub Issue.");
+                                      }
+                                    } finally {
+                                      setPromotingFeedbackId(null);
+                                    }
+                                  }}
+                                >
+                                  <span>{promotingFeedbackId === fb.id ? "Creating..." : "Create Issue"}</span>
+                                </button>
+                              )}
+                              {fb.status !== "resolved" && (
+                                <button
+                                  type="button"
+                                  className="admin-btn"
+                                  onClick={async () => {
+                                    const res = await fetch("/api/admin/feedback", {
+                                      method: "PATCH",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ id: fb.id, status: "resolved" }),
+                                    });
+                                    if (res.ok) {
+                                      await refreshAll();
+                                      flashNotice(`Marked feedback #${fb.id} resolved.`);
+                                    }
+                                  }}
+                                >
+                                  <span>Resolve</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="admin-btn danger"
+                                onClick={async () => {
+                                  const res = await fetch(`/api/admin/feedback?id=${fb.id}`, {
+                                    method: "DELETE",
+                                  });
+                                  if (res.ok) {
+                                    await refreshAll();
+                                    flashNotice(`Deleted feedback #${fb.id}.`);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           </div>
         )}
