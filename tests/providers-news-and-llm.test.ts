@@ -86,6 +86,18 @@ describe("providers/llm Korean sanitizer", () => {
     const leaked = sanitizeKoreanCopy("Order more kimbap today.");
     assert.equal(containsEnglishLetters(leaked), true);
   });
+
+  it("normalizes spelled-out Sino-Korean temperatures into natural Arabic numerals without harming normal words", () => {
+    const fixed = sanitizeKoreanCopy(
+      "사장님, 오늘 아침은 영하 칠 도의 매서운 추위로 시작하지만 낮에는 영상 사 도로 올라가고 내일은 영하 십이 도에서 영상 이십삼 도, 모레는 영상 영 도입니다. 오늘 일도 많고 바쁘실 텐데 힘내세요."
+    );
+    assert.ok(fixed.includes("영하 7도의"), `Expected 영하 7도의 in: ${fixed}`);
+    assert.ok(fixed.includes("영상 4도로"), `Expected 영상 4도로 in: ${fixed}`);
+    assert.ok(fixed.includes("영하 12도에서"), `Expected 영하 12도에서 in: ${fixed}`);
+    assert.ok(fixed.includes("영상 23도"), `Expected 영상 23도 in: ${fixed}`);
+    assert.ok(fixed.includes("영상 0도입니다"), `Expected 영상 0도입니다 in: ${fixed}`);
+    assert.ok(fixed.includes("오늘 일도 많고"), `Expected normal word '일도' untouched in: ${fixed}`);
+  });
 });
 
 import { classifyTrendTag, mergeAndDedupeTrends } from "../src/lib/providers/trends";

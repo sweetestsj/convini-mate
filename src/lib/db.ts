@@ -3,6 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getKstDateString, nowIso } from "./date";
 import { computePlanDiff } from "./plan-diff";
+import { normalizeSpelledOutKoreanTemperatures } from "./providers/llm";
 import {
   DEFAULT_STORE_ID,
   type BriefingStatus,
@@ -860,12 +861,16 @@ function mapBriefingRow(row: BriefingRow & { store_id?: string }): DailyBriefing
     news: JSON.parse(row.news_json),
     trends: row.trends_json ? JSON.parse(row.trends_json) : [],
     local_events: row.local_events_json ? JSON.parse(row.local_events_json) : [],
-    summary_ko: row.summary_ko,
+    summary_ko: normalizeSpelledOutKoreanTemperatures(row.summary_ko),
     recommendations_ko: row.recommendations_ko_json
-      ? JSON.parse(row.recommendations_ko_json)
+      ? (JSON.parse(row.recommendations_ko_json) as string[]).map(
+          normalizeSpelledOutKoreanTemperatures
+        )
       : [],
     tomorrow_notes_ko: row.tomorrow_notes_ko_json
-      ? JSON.parse(row.tomorrow_notes_ko_json)
+      ? (JSON.parse(row.tomorrow_notes_ko_json) as string[]).map(
+          normalizeSpelledOutKoreanTemperatures
+        )
       : [],
     context_snapshot: JSON.parse(row.context_snapshot_json),
     draft_plan: JSON.parse(row.draft_plan_json),
