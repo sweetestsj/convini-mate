@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { apiUrl } from "@/lib/base-path";
 import { formatKoreanDate, RATING_LABELS_KO } from "@/lib/date";
 import type { DailyBriefing } from "@/lib/types";
 
@@ -38,7 +39,7 @@ export function HistoryClient() {
 
   async function loadBriefings() {
     try {
-      const res = await fetch("/api/briefings", { cache: "no-store" });
+      const res = await fetch(apiUrl("/api/briefings"), { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as { briefings: DailyBriefing[] };
       setBriefings(data.briefings);
@@ -56,7 +57,7 @@ export function HistoryClient() {
     if (!draft?.rating) return;
     setSavingDate(dateStr);
     try {
-      const res = await fetch(`/api/briefings/${dateStr}/evaluate`, {
+      const res = await fetch(apiUrl(`/api/briefings/${dateStr}/evaluate`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rating: draft.rating, memo: draft.memo ?? "" }),

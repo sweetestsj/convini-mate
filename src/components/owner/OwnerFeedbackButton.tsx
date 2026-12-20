@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { CheckCircle2, MessageSquarePlus, Mic, MicOff, Send, X } from "lucide-react";
+import { apiUrl, stripBasePath } from "@/lib/base-path";
 import type { FeedbackCategoryKo } from "@/lib/types";
 
 const FEEDBACK_CATEGORIES: FeedbackCategoryKo[] = [
@@ -23,7 +24,8 @@ interface SpeechRecognitionLike {
 }
 
 function inferStoreIdFromPath(pathname: string): string | undefined {
-  const match = pathname.match(/^\/s\/([a-z0-9][a-z0-9_-]{0,47})(?:\/|$)/i);
+  const clean = stripBasePath(pathname);
+  const match = clean.match(/^\/s\/([a-z0-9][a-z0-9_-]{0,47})(?:\/|$)/i);
   return match?.[1];
 }
 
@@ -84,11 +86,11 @@ export function OwnerFeedbackButton() {
     setSubmitting(true);
     setErrorKo(null);
     try {
-      const pagePath = window.location.pathname || "/";
+      const pagePath = stripBasePath(window.location.pathname || "/");
       const viewport = `${window.innerWidth}x${window.innerHeight}`;
       const storeId = inferStoreIdFromPath(pagePath);
 
-      const res = await fetch("/api/owner/feedback", {
+      const res = await fetch(apiUrl("/api/owner/feedback"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
