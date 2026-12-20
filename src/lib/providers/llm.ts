@@ -58,12 +58,53 @@ export function containsEnglishLetters(text: string): boolean {
   return /[A-Za-z]/.test(text);
 }
 
+const SINO_KOREAN_DIGITS: Record<string, number> = {
+  영: 0,
+  공: 0,
+  일: 1,
+  이: 2,
+  삼: 3,
+  사: 4,
+  오: 5,
+  육: 6,
+  칠: 7,
+  팔: 8,
+  구: 9,
+};
+
+function parseSinoKoreanTempNumber(word: string): number | null {
+  const clean = word.replace(/\s+/g, "");
+  if (clean in SINO_KOREAN_DIGITS) {
+    return SINO_KOREAN_DIGITS[clean];
+  }
+  const match = clean.match(/^(이|삼|사)?십([일이삼사오육칠팔구])?$/);
+  if (!match) return null;
+  const tens = match[1] ? SINO_KOREAN_DIGITS[match[1]] : 1;
+  const ones = match[2] ? SINO_KOREAN_DIGITS[match[2]] : 0;
+  return tens * 10 + ones;
+}
+
+/**
+ * Convert awkward spelled-out Korean temperatures (e.g., "영하 칠 도", "영상 사 도",
+ * "영하 십이 도") into natural Arabic numerals ("영하 7도", "영상 4도", "영하 12도").
+ */
+export function normalizeSpelledOutKoreanTemperatures(text: string): string {
+  return text.replace(
+    /(영하|영상|최저|최고)\s+((?:[이삼사]?십\s*[일이삼사오육칠팔구]?)|[영공일이삼사오육칠팔구])\s*도/g,
+    (full, prefix: string, numWord: string) => {
+      const parsed = parseSinoKoreanTempNumber(numWord);
+      if (parsed === null) return full;
+      return `${prefix} ${parsed}도`;
+    }
+  );
+}
+
 /**
  * Normalize common harmless tokens (like PM2.5, PM10, GS25, SNS, °C) into pure Korean
  * so valid LLM responses are not discarded over minor unit/brand tokens.
  */
 export function sanitizeKoreanCopy(text: string): string {
-  return text
+  const normalized = text
     .replace(/```[\s\S]*?```/g, "")
     .replace(/PM\s*2\.5/gi, "초미세먼지")
     .replace(/PM\s*10/gi, "미세먼지")
@@ -73,6 +114,7 @@ export function sanitizeKoreanCopy(text: string): string {
     .replace(/℃/g, "도")
     .replace(/\s+/g, " ")
     .trim();
+  return normalizeSpelledOutKoreanTemperatures(normalized);
 }
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
@@ -298,6 +340,7 @@ export async function generateBriefingPlanAndSummaryWithLlm(input: {
     "상권 특성: 784세대 중대형 주거형 오피스텔 대단지, 도보 2~3분 거리 스타필드시티 위례·하남시 위례도서관(매주 목요일 휴관), 인근 위례중·위례고·위례초 통학권, 휴먼링·장지천 공원 산책객과 가족 단위 야식·간편식 수요가 핵심입니다.",
     "호칭이 필요할 때는 '사장님'으로만 부르거나 호칭 없이 자연스럽게 작성하고, 가족 호칭은 사용하지 마세요.",
     "중요 규칙: 모든 한국어 문장(summaryKo, recommendationsKo, tomorrowNotesKo, reasonKo)에는 영어 알파벳(A-Z, a-z)을 단 한 글자도 쓰지 마세요. 순수한 한국어 존댓말만 사용하세요.",
+    "숫자 표기 규칙: 기온·확률·날짜·시각 등 숫자는 반드시 아라비아 숫자로 쓰세요 (예: '영하 7도', '영상 4도', '강수 확률 60%', '오전 10시'). '영하 칠 도', '영상 사 도'처럼 한글 숫자로 풀어 쓰지 마세요.",
     "임의의 정확한 재고 개수(예: '24개', '14개')를 지어내지 말고, 날씨(오늘·내일·모레), 미세먼지, 이번 주 주변 일정(upcomingLocalEvents: 학교 학사일정·도서관 휴관/프로그램·스타필드·공원·동네행사), 하남 위례 동네 소식, 요즘 뜨는 캐릭터·온라인 화제 상품·신상(recentTrends), 그리고 지난 매장 기억을 종합해 실질적인 발주 방향을 제안하세요.",
     "upcomingLocalEvents 중 우선순위 1순위(인근 학교 시험·방학·행사, 위례도서관 목요일 휴관, 스타필드 행사)가 있으면 summaryKo나 recommendationsKo, tomorrowNotesKo에 구체적인 발주 영향으로 꼭 연결해 주세요.",
     "summaryKo는 3~4문장으로 따뜻하고 명확하게 작성하세요.",
@@ -479,6 +522,7 @@ export async function planCopilotTurnWithLlm(input: {
     "호칭은 '사장님'만 사용하거나 호칭 없이 자연스럽게 답하고, 가족 호칭은 쓰지 마세요.",
     "replyKo와 reasonKo에는 영어 알파벳(A-Z, a-z)이나 어려운 전문 용어를 절대 쓰지 말고, 정중하고 쉬운 순수 한국어(존댓말)로만 답하세요.",
     "오늘 날씨, 미세먼지, 이번 주 주변 일정(upcomingLocalEvents: 학교·도서관·스타필드·공원·동네행사), 최근 유행 간식·신상(recentTrends), 지난 매장 기억을 참고해 실전적인 발주 조언을 해 주세요.",
+    "숫자 표기 규칙: 기온·확률·수량·시각 등은 반드시 아라비아 숫자로 쓰세요 (예: '영하 7도', '영상 4도', '3개'). '영하 칠 도', '영상 사 도'처럼 한글 숫자로 풀어 쓰지 마세요.",
     "사장님이 특정 품목 수량을 직접 바꾸고 싶어 할 때만 adjustments 배열에 넣고, 일반 상담/질문이면 adjustments는 빈 배열 []로 두세요.",
     '반드시 JSON 형식 {"replyKo": "...", "adjustments": [{"itemId": "...", "newQty": 10, "reasonKo": "..."}]} 으로만 응답하세요.',
   ].join("\n");
