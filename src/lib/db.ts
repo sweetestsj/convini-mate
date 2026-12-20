@@ -11,6 +11,9 @@ import {
   type DailyBriefing,
   type DeliveryChannel,
   type DeliveryStatus,
+  type FeedbackCategoryKo,
+  type FeedbackStatus,
+  type FeedbackTriageType,
   type LocalEventCategoryKo,
   type LocalEventItem,
   type LocalEventSourceType,
@@ -18,6 +21,7 @@ import {
   type MemoryCategory,
   type MemorySourceType,
   type OrderPlanItem,
+  type OwnerFeedbackItem,
   type StateEvent,
   type StateEventType,
   type StorePlanTier,
@@ -167,6 +171,26 @@ function initSchema(db: DatabaseSync) {
       accepted_at TEXT NOT NULL,
       user_agent TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS owner_feedback (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      store_id TEXT NOT NULL DEFAULT 'wirye-gwell',
+      category_ko TEXT NOT NULL,
+      message_ko TEXT NOT NULL,
+      page_path TEXT NOT NULL DEFAULT '/',
+      viewport TEXT,
+      user_agent TEXT,
+      triage_type TEXT NOT NULL DEFAULT 'other',
+      triage_summary_en TEXT NOT NULL DEFAULT '',
+      triage_priority TEXT NOT NULL DEFAULT 'medium',
+      status TEXT NOT NULL DEFAULT 'new',
+      github_issue_number INTEGER,
+      github_issue_url TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_owner_feedback_created ON owner_feedback (created_at DESC, id DESC);
   `);
 
   // Idempotent migration for existing databases
@@ -1379,6 +1403,132 @@ export function deleteStoreProfile(storeId: string): boolean {
   }
   const db = getDb();
   const res = db.prepare("DELETE FROM store_profile WHERE id = ?").run(storeId);
+  return Number(res.changes) > 0;
+}
+
+function hydrateFeedback(row: Record<string, unknown>): OwnerFeedbackItem {
+  return {
+    id: Number(row.id),
+    store_id: String(row.store_id ?? DEFAULT_STORE_ID),
+    category_ko: row.category_ko as FeedbackCategoryKo,
+    message_ko: String(row.message_ko ?? ""),
+    page_path: String(row.page_path ?? "/"),
+    viewport: (row.viewport as string | null) ?? null,
+    user_agent: (row.user_agent as string | null) ?? null,
+    triage_type: (row.triage_type as FeedbackTriageType) ?? "other",
+    triage_summary_en: String(row.triage_summary_en ?? ""),
+    triage_priority: (row.triage_priority as "high" | "medium" | "low") ?? "medium",
+    status: (row.status as FeedbackStatus) ?? "new",
+    github_issue_number: row.github_issue_number != null ? Number(row.github_issue_number) : null,
+    github_issue_url: (row.github_issue_url as string | null) ?? null,
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+export function insertOwnerFeedback(input: {
+  store_id?: string;
+  category_ko: FeedbackCategoryKo;
+  message_ko: string;
+  page_path?: string;
+  viewport?: string | null;
+  user_agent?: string | null;
+  triage_type?: FeedbackTriageType;
+  triage_summary_en?: string;
+  triage_priority?: "high" | "medium" | "low";
+  status?: FeedbackStatus;
+}): OwnerFeedbackItem {
+  const db = getDb();
+  const ts = nowIso();
+  const res = db
+    .prepare(
+      `INSERT INTO owner_feedback (
+        store_id, category_ko, message_ko, page_path, viewport, user_agent,
+        triage_type, triage_summary_en, triage_priority, status,
+        github_issue_number, github_issue_url, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+    )
+    .run(
+      input.store_id || DEFAULT_STORE_ID,
+      input.category_ko,
+      input.message_ko.trim(),
+      (input.page_path || "/").slice(0, 120),
+      input.viewport?.slice(0, 40) ?? null,
+      input.user_agent?.slice(0, 240) ?? null,
+      input.triage_type ?? "other",
+      input.triage_summary_en ?? "",
+      input.triage_priority ?? "medium",
+      input.status ?? "triaged",
+      ts,
+      ts
+    );
+
+  const row = db
+    .prepare("SELECT * FROM owner_feedback WHERE id = ?")
+    .get(Number(res.lastInsertRowid)) as Record<string, unknown>;
+  return hydrateFeedback(row);
+}
+
+export function getOwnerFeedbackById(id: number): OwnerFeedbackItem | null {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM owner_feedback WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? hydrateFeedback(row) : null;
+}
+
+export function listOwnerFeedback(limit = 80, storeId?: string): OwnerFeedbackItem[] {
+  const db = getDb();
+  const rows = storeId
+    ? (db
+        .prepare("SELECT * FROM owner_feedback WHERE store_id = ? ORDER BY created_at DESC, id DESC LIMIT ?")
+        .all(storeId, limit) as Array<Record<string, unknown>>)
+    : (db
+        .prepare("SELECT * FROM owner_feedback ORDER BY created_at DESC, id DESC LIMIT ?")
+        .all(limit) as Array<Record<string, unknown>>);
+  return rows.map(hydrateFeedback);
+}
+
+export function updateOwnerFeedback(
+  id: number,
+  patch: {
+    status?: FeedbackStatus;
+    github_issue_number?: number | null;
+    github_issue_url?: string | null;
+    triage_type?: FeedbackTriageType;
+    triage_summary_en?: string;
+    triage_priority?: "high" | "medium" | "low";
+  }
+): OwnerFeedbackItem | null {
+  const existing = getOwnerFeedbackById(id);
+  if (!existing) return null;
+
+  const db = getDb();
+  const ts = nowIso();
+  db.prepare(
+    `UPDATE owner_feedback
+     SET status = ?, github_issue_number = ?, github_issue_url = ?,
+         triage_type = ?, triage_summary_en = ?, triage_priority = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    patch.status ?? existing.status,
+    patch.github_issue_number !== undefined
+      ? patch.github_issue_number
+      : existing.github_issue_number,
+    patch.github_issue_url !== undefined ? patch.github_issue_url : existing.github_issue_url,
+    patch.triage_type ?? existing.triage_type,
+    patch.triage_summary_en ?? existing.triage_summary_en,
+    patch.triage_priority ?? existing.triage_priority,
+    ts,
+    id
+  );
+
+  return getOwnerFeedbackById(id);
+}
+
+export function deleteOwnerFeedback(id: number): boolean {
+  const db = getDb();
+  const res = db.prepare("DELETE FROM owner_feedback WHERE id = ?").run(id);
   return Number(res.changes) > 0;
 }
 

@@ -336,3 +336,37 @@ export interface SwarmRunReport {
   prompt_patch_suggestions: string[];
   created_at: string;
 }
+
+export type FeedbackCategoryKo = "오류·버그" | "기능 요청" | "추천 내용 개선" | "기타";
+
+export type FeedbackTriageType =
+  | "bug"
+  | "feature_request"
+  | "content_quality"
+  | "out_of_scope"
+  | "other";
+
+export type FeedbackStatus =
+  | "new"
+  | "triaged"
+  | "issue_created"
+  | "resolved"
+  | "dismissed";
+
+export interface OwnerFeedbackItem {
+  id: number;
+  store_id: string;
+  category_ko: FeedbackCategoryKo;
+  message_ko: string;
+  page_path: string;
+  viewport: string | null;
+  user_agent: string | null;
+  triage_type: FeedbackTriageType;
+  triage_summary_en: string;
+  triage_priority: "high" | "medium" | "low";
+  status: FeedbackStatus;
+  github_issue_number: number | null;
+  github_issue_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
